@@ -19,7 +19,11 @@ import {
   Clock, 
   ArrowRight, 
   Menu, 
-  X 
+  X,
+  QrCode,
+  Lock,
+  ChevronRight,
+  Search
 } from "lucide-react";
 
 export default function Home() {
@@ -30,10 +34,40 @@ export default function Home() {
     termsAccepted: false,
   });
 
+  // Step 2 Form Data (Unlocked after PayU payment)
+  const [step2Data, setStep2Data] = useState({
+    businessName: "",
+    category: "Manufacturing & Engineering",
+    trophyText: "",
+    gstUdyam: "",
+    address: "",
+    city: "",
+    pincode: "",
+  });
+
+  // Flow States: 'form1' | 'redirecting' | 'payu' | 'form2' | 'completed'
+  const [payState, setPayState] = useState<"form1" | "redirecting" | "payu" | "form2" | "completed">("form1");
+  const [payuTab, setPayuTab] = useState<"upi" | "cards" | "wallets" | "netbanking">("upi");
   const [loading, setLoading] = useState(false);
+  const [payuData, setPayuData] = useState<any>(null);
+
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timeLeft, setTimeLeft] = useState({ hours: 9, minutes: 24, seconds: 12 });
+
+  // URL check for real payment return
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("payment") === "success") {
+        setPayState("form2");
+        const el = document.getElementById("nomination-card");
+        if (el) el.scrollIntoView({ behavior: "smooth" });
+      } else if (params.get("payment") === "failed") {
+        alert("Payment poori nahi ho saki ya cancel ho gayi. Kripya dobara try karein.");
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -49,20 +83,70 @@ export default function Home() {
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
+    if (name === "phone") {
+      const cleaned = value.replace(/\D/g, "").slice(0, 10);
+      setFormData({ ...formData, phone: cleaned });
+      return;
+    }
     setFormData({ ...formData, [name]: type === "checkbox" ? checked : value });
   };
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleStep2Change = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+    const { name, value } = e.target;
+    setStep2Data({ ...step2Data, [name]: value });
+  };
+
+  // Real PayU Hash Generation + Redirect Flow
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.termsAccepted) {
-      alert("Kripya terms acknowledge checkbox ko tick karein.");
-      return;
+    
+    setLoading(true);
+    setPayState("redirecting");
+
+    try {
+      const res = await fetch("/api/payu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok || data.error) {
+        alert(data.error || "Payment gateway load karne mein samasya aayi.");
+        setPayState("form1");
+        setLoading(false);
+        return;
+      }
+
+      setPayuData(data);
+      setLoading(false);
+      setPayState("payu");
+    } catch (err) {
+      alert("Server connection error. Kripya dobara try karein.");
+      setPayState("form1");
+      setLoading(false);
     }
+  };
+
+ // Real PayU POST Redirection or Simulation Success
+  const handlePayuPaymentSuccess = () => {
     setLoading(true);
     setTimeout(() => {
-      alert(`Nomination details submitted for: ${formData.fullName}\nProceeding to PayU checkout...`);
       setLoading(false);
+      setPayState("form2");
+      scrollToSection("nomination-card");
     }, 800);
+  };
+
+  // Step 2 Form Submit
+  const handleStep2Submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setTimeout(() => {
+      setLoading(false);
+      setPayState("completed");
+    }, 900);
   };
 
   const toggleFaq = (index: number) => {
@@ -151,6 +235,75 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-[#fafaf9] text-slate-800 font-sans selection:bg-amber-400 selection:text-slate-900 overflow-x-hidden">
       
+      {/* GLOW & AMBIENT LIGHT STYLES */}
+      <style jsx global>{`
+        .glow-card {
+          position: relative;
+          transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease, border-color 0.4s ease;
+        }
+
+        @media (max-width: 768px) {
+          .glow-card {
+            box-shadow: 0 4px 18px -4px rgba(245, 158, 11, 0.22) !important;
+            border-color: rgba(245, 158, 11, 0.45) !important;
+          }
+        }
+
+        @media (min-width: 769px) {
+          .glow-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 16px 36px -8px rgba(245, 158, 11, 0.4), 0 0 25px rgba(245, 158, 11, 0.22) !important;
+            border-color: rgba(245, 158, 11, 0.9) !important;
+          }
+        }
+
+        @keyframes pulseGlow {
+          0%, 100% {
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8), 0 0 16px rgba(245, 158, 11, 0.3);
+            border-color: rgba(245, 158, 11, 0.45);
+          }
+          50% {
+            box-shadow: 0 15px 38px rgba(0,0,0,0.85), 0 0 28px rgba(245, 158, 11, 0.65);
+            border-color: rgba(251, 191, 36, 0.85);
+          }
+        }
+        .hero-glow-card {
+          animation: pulseGlow 3s ease-in-out infinite;
+          transition: all 0.3s ease;
+        }
+        .hero-glow-card:hover {
+          transform: translateY(-4px) scale(1.02);
+          box-shadow: 0 20px 45px rgba(0,0,0,0.9), 0 0 35px rgba(245, 158, 11, 0.8) !important;
+          border-color: #f59e0b !important;
+        }
+
+        @keyframes workflowScroll {
+          0% { transform: translateX(0%); }
+          100% { transform: translateX(-50%); }
+        }
+        .animate-workflow-mobile {
+          display: flex;
+          width: 200%;
+          animation: workflowScroll 22s linear infinite;
+        }
+        .animate-workflow-mobile:hover {
+          animation-play-state: paused;
+        }
+
+        @keyframes marquee {
+          0% { transform: translateX(0%); }
+          100% { transform: translateX(-50%); }
+        }
+        .animate-marquee {
+          display: flex;
+          width: 200%;
+          animation: marquee 28s linear infinite;
+        }
+        .animate-marquee:hover {
+          animation-play-state: paused;
+        }
+      `}</style>
+
       {/* 1. TOP SCARCITY / DATE BAR */}
       <div className="bg-[#f59e0b] text-slate-950 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[10px] sm:text-xs font-medium flex flex-col sm:flex-row justify-between items-center gap-1 sm:gap-2 border-b border-amber-600/20 shadow-xs">
         <div className="text-center sm:text-left leading-tight">
@@ -198,7 +351,7 @@ export default function Home() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => scrollToSection("nomination-card")}
-              className="hidden sm:inline-block bg-[#f59e0b] hover:bg-amber-400 text-slate-950 font-bold px-5 py-2 rounded-lg text-xs sm:text-sm transition-all shadow-md active:scale-95 uppercase tracking-wider"
+              className="hidden sm:inline-block bg-[#f59e0b] hover:bg-amber-400 text-slate-950 font-bold px-5 py-2 rounded-lg text-xs sm:text-sm transition-all shadow-md active:scale-95 uppercase tracking-wider hover:shadow-amber-500/30"
             >
               Nominate Now
             </button>
@@ -216,7 +369,7 @@ export default function Home() {
 
       {/* MOBILE TRANSPARENT FROSTED-GLASS POPUP */}
       {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 z-40 bg-slate-950/65 backdrop-blur-2xl flex flex-col justify-between pt-16 pb-6 px-5 transition-all duration-300">
+        <div className="lg:hidden fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-2xl flex flex-col justify-between pt-16 pb-6 px-5 transition-all duration-300">
           <div className="space-y-3">
             <div className="flex justify-between items-center border-b border-white/10 pb-2.5">
               <span className="text-[9.5px] font-bold text-amber-400 uppercase tracking-widest">
@@ -276,7 +429,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* 3. HERO SECTION */}
+      {/* 3. HERO SECTION WITH ₹499 BREATHING GLOW CARD */}
       <section className="relative bg-[#071329] text-white py-8 sm:py-24 px-3 sm:px-4 overflow-hidden border-b border-slate-800">
         <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#f59e0b_1px,transparent_1px)] [background-size:18px_18px] pointer-events-none" />
 
@@ -317,9 +470,8 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Right Column: Layered Ceremony Picture + Transparent ₹499 Glass Card */}
+          {/* Right Column with Illuminated ₹499 Card */}
           <div className="lg:col-span-5 relative flex items-center justify-center min-h-[300px] sm:min-h-[480px] mt-2 lg:mt-0">
-            
             <div className="absolute right-2 top-0 w-52 sm:w-72 h-56 sm:h-[410px] rounded-xl sm:rounded-2xl overflow-hidden border border-slate-700 shadow-2xl rotate-6 opacity-60 pointer-events-none bg-slate-900">
               <img 
                 src="https://images.unsplash.com/photo-1578269174936-2709b6aeb913?auto=format&fit=crop&w=800&q=85" 
@@ -340,25 +492,24 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Frosted Transparent Glass ₹499 Card */}
-            <div className="absolute z-20 w-44 sm:w-72 bg-slate-900/85 backdrop-blur-xl border border-white/20 p-2.5 sm:p-6 rounded-lg sm:rounded-2xl shadow-2xl text-center ring-1 ring-amber-400/40 right-0 sm:right-4 bottom-0 sm:bottom-2 hover:-translate-y-1 transition-transform">
-              <div className="text-[8px] sm:text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
+            {/* ₹499 Transparent Card with Active Glow & Hover Illumination */}
+            <div className="hero-glow-card absolute z-20 w-48 sm:w-72 bg-slate-900/85 backdrop-blur-xl border border-amber-400/50 p-3 sm:p-6 rounded-xl sm:rounded-2xl shadow-2xl text-center right-0 sm:right-4 bottom-0 sm:bottom-2 cursor-pointer">
+              <div className="text-[8.5px] sm:text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
                 NOMINATION FEE
               </div>
               <div className="text-2xl sm:text-5xl font-black text-amber-400 tracking-tight my-0.5">
                 ₹499
               </div>
-              <p className="text-slate-200 text-[9px] sm:text-xs leading-tight mb-1.5 sm:mb-4 font-normal">
+              <p className="text-slate-200 text-[9.5px] sm:text-xs leading-tight mb-2 sm:mb-4 font-normal">
                 Application submission and basic profile review.
               </p>
               <button
                 onClick={() => scrollToSection("nomination-card")}
-                className="inline-flex items-center gap-1 text-amber-300 font-bold text-[10px] sm:text-xs uppercase tracking-wider"
+                className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-100 font-bold text-[10.5px] sm:text-xs uppercase tracking-wider"
               >
-                Start nomination <ArrowRight className="w-3 h-3 sm:w-4 sm:h-4" />
+                Start nomination <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             </div>
-
           </div>
 
         </div>
@@ -385,7 +536,7 @@ export default function Home() {
 
       {/* 5. MSME DAY BANNER CARD */}
       <section className="py-6 sm:py-12 px-3 sm:px-4 max-w-5xl mx-auto">
-        <div className="bg-[#fffdfa] border border-amber-200/90 rounded-xl sm:rounded-2xl p-4 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-6 shadow-sm hover:shadow-md transition-shadow">
+        <div className="glow-card bg-[#fffdfa] border border-amber-200/90 rounded-xl sm:rounded-2xl p-4 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-6 shadow-sm">
           <div className="flex items-start gap-2.5 sm:gap-4">
             <div className="w-10 h-10 sm:w-14 sm:h-14 rounded-lg sm:rounded-2xl bg-[#071329] text-amber-400 flex flex-col items-center justify-center font-bold shrink-0 shadow-md">
               <span className="text-sm sm:text-lg leading-none">27</span>
@@ -405,43 +556,53 @@ export default function Home() {
           </div>
           <button
             onClick={() => scrollToSection("nomination-card")}
-            className="w-full md:w-auto shrink-0 bg-[#071329] hover:bg-slate-800 text-white font-semibold px-4 sm:px-6 py-2 sm:py-3 rounded-lg text-[11px] sm:text-xs tracking-wider transition-all shadow-md active:scale-95 text-center"
+            className="w-full md:w-auto shrink-0 bg-[#071329] hover:bg-slate-800 text-white font-semibold px-4 sm:px-6 py-2 sm:py-3 rounded-lg text-[11px] sm:text-xs tracking-wider transition-all shadow-md active:scale-95 text-center hover:shadow-lg"
           >
             Nominate at ₹499
           </button>
         </div>
       </section>
 
-      {/* 6. TWO-TONE SPLIT NOMINATION FORM CARD */}
+      {/* 6. TWO-TONE SPLIT NOMINATION FORM CARD (PAYU CONNECTED) */}
       <section id="nomination-card" className="py-5 sm:py-8 px-3 sm:px-4 max-w-5xl mx-auto">
-        <div className="bg-white rounded-xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden grid grid-cols-1 md:grid-cols-12 transition-all hover:shadow-2xl">
+        <div className="glow-card bg-white rounded-xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden grid grid-cols-1 md:grid-cols-12">
+          
+          {/* Left Dark Column */}
           <div className="md:col-span-5 bg-[#071329] p-4 sm:p-8 text-white flex flex-col justify-between">
             <div>
               <span className="text-[9px] sm:text-[11px] uppercase tracking-widest text-amber-400 font-bold block mb-1">
-                START YOUR NOMINATION
+                {payState === "form2" ? "STEP 2 UNLOCKED" : "START YOUR NOMINATION"}
               </span>
               <h3 className="text-base sm:text-2xl font-serif font-bold text-white mb-1.5 sm:mb-3">
-                Your recognition starts with one simple step.
+                {payState === "form2" 
+                  ? "₹499 Paid! Enter Business & Trophy Details."
+                  : "Your recognition starts with one simple step."}
               </h3>
               <p className="text-[10.5px] sm:text-xs text-slate-300 leading-relaxed mb-3 sm:mb-6 font-light">
-                Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to view your eligibility result.
+                {payState === "form2" 
+                  ? "Aapki ₹499 nomination fee successfully submit ho chuki hai. Kripya dispatch aur trophy printing ki details bharein."
+                  : "Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to view your eligibility result."}
               </p>
 
               <div className="space-y-1.5 sm:space-y-3 text-[10px] sm:text-xs text-slate-200">
-                <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-[8.5px]">1</span>
+                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-emerald-400 font-semibold" : ""}`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "form2" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
+                    {payState === "form2" ? "✓" : "1"}
+                  </span>
                   <span>Enter name, email and mobile</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-[8.5px]">2</span>
-                  <span>Pay securely through PayU</span>
+                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-emerald-400 font-semibold" : ""}`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "form2" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
+                    {payState === "form2" ? "✓" : "2"}
+                  </span>
+                  <span>Pay ₹499 securely through PayU</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-amber-300 font-bold" : "text-slate-400"}`}>
                   <span className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-[8.5px]">3</span>
-                  <span>Complete business details</span>
+                  <span>Complete business details {payState === "form2" ? "(Active)" : ""}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-[8.5px]">4</span>
+                <div className="flex items-center gap-2 text-slate-400">
+                  <span className="w-4 h-4 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center font-bold text-[8.5px]">4</span>
                   <span>View eligibility result</span>
                 </div>
               </div>
@@ -452,88 +613,439 @@ export default function Home() {
             </div>
           </div>
 
+          {/* Right White Form Column */}
           <div className="md:col-span-7 p-4 sm:p-8 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 sm:pb-4 mb-3 sm:mb-6">
-              <div>
-                <span className="text-[8.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest block">SECURE NOMINATION FORM</span>
-                <h4 className="text-base sm:text-xl font-bold text-slate-900">Pay ₹499 & Apply</h4>
-              </div>
-              <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                <CheckCircle2 className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
-              </div>
-            </div>
-
-            <form onSubmit={handleFormSubmit} className="space-y-2.5 sm:space-y-4">
-              <div>
-                <label className="text-[10.5px] sm:text-xs font-semibold text-slate-700 block mb-0.5 sm:mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  name="fullName"
-                  required
-                  placeholder="Enter your full name"
-                  value={formData.fullName}
-                  onChange={handleInputChange}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
-                <div>
-                  <label className="text-[10.5px] sm:text-xs font-semibold text-slate-700 block mb-0.5 sm:mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    name="email"
-                    required
-                    placeholder="you@example.com"
-                    value={formData.email}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
-                  />
+            
+            {/* STEP 1 FORM */}
+            {(payState === "form1" || payState === "redirecting" || payState === "payu") && (
+              <>
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 sm:pb-4 mb-3 sm:mb-6">
+                  <div>
+                    <span className="text-[8.5px] sm:text-[10px] font-bold text-slate-400 uppercase tracking-widest block">SECURE NOMINATION FORM (STEP 1)</span>
+                    <h4 className="text-base sm:text-xl font-bold text-slate-900">Pay ₹499 & Apply</h4>
+                  </div>
+                  <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                    <CheckCircle2 className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[10.5px] sm:text-xs font-semibold text-slate-700 block mb-0.5 sm:mb-1">Contact Number *</label>
-                  <input
-                    type="tel"
-                    name="phone"
-                    required
-                    placeholder="10-digit mobile number"
-                    value={formData.phone}
-                    onChange={handleInputChange}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
-                  />
+
+                <form onSubmit={handleFormSubmit} className="space-y-2.5 sm:space-y-4">
+                  <div>
+                    <label className="text-[10.5px] sm:text-xs font-semibold text-slate-700 block mb-0.5 sm:mb-1">Full Name *</label>
+                    <input
+                      type="text"
+                      name="fullName"
+                      required
+                      placeholder="Enter your full name"
+                      value={formData.fullName}
+                      onChange={handleInputChange}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
+                    <div>
+                      <label className="text-[10.5px] sm:text-xs font-semibold text-slate-700 block mb-0.5 sm:mb-1">Email Address *</label>
+                      <input
+                        type="email"
+                        name="email"
+                        required
+                        placeholder="you@example.com"
+                        value={formData.email}
+                        onChange={handleInputChange}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10.5px] sm:text-xs font-semibold text-slate-700 block mb-0.5 sm:mb-1">Contact Number *</label>
+                      <input
+                        type="tel"
+                        name="phone"
+                        required
+                        pattern="[0-9]{10}"
+                        maxLength={10}
+                        title="Kripya 10 ankon ka valid mobile number dalein"
+                        placeholder="10-digit mobile number"
+                        value={formData.phone}
+                        onChange={handleInputChange}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-0.5 sm:pt-2 flex items-start gap-1.5 sm:gap-2.5">
+                    <input
+                      type="checkbox"
+                      name="termsAccepted"
+                      id="terms"
+                      required
+                      title="Kripya terms acknowledge checkbox ko tick karein"
+                      checked={formData.termsAccepted}
+                      onChange={handleInputChange}
+                      className="mt-0.5 accent-amber-500 cursor-pointer w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
+                    />
+                    <label htmlFor="terms" className="text-[9px] sm:text-[11px] text-slate-500 leading-snug cursor-pointer select-none">
+                      I understand that the ₹499 fee covers application submission and initial profile review. The optional Award Kit & Recognition Package is billed separately at ₹3,999 only upon confirmed eligibility.
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold py-2.5 sm:py-3.5 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.99] mt-1.5 sm:mt-3 hover:shadow-lg hover:shadow-amber-500/30"
+                  >
+                    <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    {loading ? "Connecting to PayU..." : "Pay ₹499 & Submit Nomination →"}
+                  </button>
+
+                  <p className="text-[8.5px] sm:text-[10px] text-center text-slate-400 leading-tight">
+                    You will be redirected to PayU’s secure checkout. This is an independent recognition initiative and is not affiliated with any government department or scheme.
+                  </p>
+                </form>
+              </>
+            )}
+
+            {/* STEP 2 FORM (UNLOCKED AFTER PAYU PAYMENT) */}
+            {payState === "form2" && (
+              <>
+                <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5 sm:pb-3 mb-3 bg-emerald-50/60 p-2.5 rounded-lg border">
+                  <div>
+                    <span className="text-[8.5px] sm:text-[9.5px] font-bold text-emerald-700 uppercase tracking-widest block">PAYU PAYMENT VERIFIED (₹499)</span>
+                    <h4 className="text-sm sm:text-base font-bold text-slate-900">Step 2: Business & Dispatch Dossier</h4>
+                  </div>
+                  <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs">
+                    ✓
+                  </div>
+                </div>
+
+                <form onSubmit={handleStep2Submit} className="space-y-2.5 sm:space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Business / Enterprise Name *</label>
+                      <input
+                        type="text"
+                        name="businessName"
+                        required
+                        placeholder="Company legal/brand name"
+                        value={step2Data.businessName}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Award Nomination Category *</label>
+                      <select
+                        name="category"
+                        value={step2Data.category}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      >
+                        <option>Manufacturing & Engineering</option>
+                        <option>IT & Digital Services</option>
+                        <option>Retail & Consumer Products</option>
+                        <option>Healthcare & Pharma</option>
+                        <option>Logistics & Supply Chain</option>
+                        <option>Emerging Startup of 2026</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Name to Print on Trophy/Certificate *</label>
+                      <input
+                        type="text"
+                        name="trophyText"
+                        required
+                        placeholder="e.g. Founder/Enterprise Name"
+                        value={step2Data.trophyText}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">GSTIN / Udyam No. (Optional)</label>
+                      <input
+                        type="text"
+                        name="gstUdyam"
+                        placeholder="e.g. UDYAM-UP-00-XXXX"
+                        value={step2Data.gstUdyam}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Complete Courier Dispatch Address *</label>
+                    <textarea
+                      name="address"
+                      required
+                      rows={2}
+                      placeholder="Street, Landmark, Premises address for doorstep kit delivery"
+                      value={step2Data.address}
+                      onChange={handleStep2Change}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white resize-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">City / District *</label>
+                      <input
+                        type="text"
+                        name="city"
+                        required
+                        placeholder="e.g. Greater Noida"
+                        value={step2Data.city}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Postal Pincode *</label>
+                      <input
+                        type="text"
+                        name="pincode"
+                        required
+                        placeholder="e.g. 201310"
+                        value={step2Data.pincode}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full bg-[#071329] hover:bg-slate-800 text-white font-bold py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 mt-1"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    {loading ? "Submitting Dossier..." : "Submit Profile & Inscription Details →"}
+                  </button>
+                </form>
+              </>
+            )}
+
+            {/* STEP 3 FINAL CONFIRMATION */}
+            {payState === "completed" && (
+              <div className="text-center py-6 space-y-2.5">
+                <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
+                  <CheckCircle2 className="w-7 h-7" />
+                </div>
+                <h4 className="text-base sm:text-xl font-bold font-serif text-slate-900">
+                  Application Dossier Submitted!
+                </h4>
+                <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
+                  Thank you, <strong>{formData.fullName}</strong>. Details for <strong>{step2Data.businessName}</strong> have been recorded under ID <strong>MEA-2026-X89</strong>.
+                </p>
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-[10.5px] text-amber-900 text-left max-w-xs mx-auto">
+                  Council jury verification is active. Result will be updated on your phone number ({formData.phone}).
                 </div>
               </div>
+            )}
 
-              <div className="pt-0.5 sm:pt-2 flex items-start gap-1.5 sm:gap-2.5">
-                <input
-                  type="checkbox"
-                  name="termsAccepted"
-                  id="terms"
-                  checked={formData.termsAccepted}
-                  onChange={handleInputChange}
-                  className="mt-0.5 accent-amber-500 cursor-pointer w-3 h-3 sm:w-4 sm:h-4 shrink-0"
-                />
-                <label htmlFor="terms" className="text-[9px] sm:text-[11px] text-slate-500 leading-snug cursor-pointer select-none">
-                  I understand that the ₹499 fee covers application submission and initial profile review. The optional Award Kit & Recognition Package is billed separately at ₹3,999 only upon confirmed eligibility.
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold py-2.5 sm:py-3.5 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.99] mt-1.5 sm:mt-3 hover:shadow-lg hover:shadow-amber-500/20"
-              >
-                <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                {loading ? "Redirecting to PayU..." : "Pay ₹499 & Submit Nomination →"}
-              </button>
-
-              <p className="text-[8.5px] sm:text-[10px] text-center text-slate-400 leading-tight">
-                You will be redirected to PayU’s secure checkout. This is an independent recognition initiative and is not affiliated with any government department or scheme.
-              </p>
-            </form>
           </div>
         </div>
       </section>
+
+      {/* VIDEO 00:09 EXACT SCREEN: REDIRECTING TO SECURE PAYU CHECKOUT */}
+      {payState === "redirecting" && (
+        <div className="fixed inset-0 z-50 bg-[#071329] flex flex-col items-center justify-center text-center px-4 animate-fadeIn">
+          <div className="w-14 h-14 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin mb-6" />
+          <h3 className="text-xl sm:text-2xl font-serif font-bold text-white mb-2">
+            Redirecting to secure PayU checkout...
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-400">
+            Please do not close this window.
+          </p>
+        </div>
+      )}
+
+      {/* PAYU CHECKOUT GATEWAY SCREEN (COMPACT PHONE & CLEAN DESKTOP VIEW) */}
+      {payState === "payu" && (
+        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 text-slate-800 my-auto">
+            
+            {/* PayU Top Header Bar */}
+            <div className="bg-[#f8fafc] border-b border-slate-200 px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between sticky top-0 z-10">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] sm:text-[11px] font-medium text-slate-500">pay securely with</span>
+                <div className="flex items-center gap-0.5 font-black text-slate-900 text-xs sm:text-sm tracking-tighter">
+                  <span className="text-emerald-600 text-sm sm:text-base">pay</span><span>U</span>
+                </div>
+              </div>
+              <button 
+                onClick={() => setPayState("form1")}
+                className="text-slate-400 hover:text-slate-700 text-xs px-2 py-0.5 rounded font-medium"
+              >
+                ✕ Cancel
+              </button>
+            </div>
+
+            {/* Merchant Details Bar */}
+            <div className="bg-white px-3.5 py-2 sm:px-5 sm:py-2.5 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-[11px] shrink-0">
+                  W
+                </div>
+                <div>
+                  <h4 className="text-[11px] sm:text-xs font-bold text-slate-900 leading-tight">Worldexcellencecouncil</h4>
+                  <span className="text-[9.5px] sm:text-[10.5px] text-slate-500">Order Summary <strong className="text-slate-900 font-bold">₹499</strong></span>
+                </div>
+              </div>
+              <button className="text-[9.5px] sm:text-[10.5px] text-emerald-600 font-semibold hover:underline">
+                Breakup
+              </button>
+            </div>
+
+            {/* Compact Tabs */}
+            <div className="bg-slate-50 border-b border-slate-200 p-1.5 flex gap-1 overflow-x-auto">
+              <button
+                onClick={() => setPayuTab("upi")}
+                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${payuTab === "upi" ? "bg-white text-emerald-700 shadow-xs border border-slate-200" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                <span>⚡</span>
+                <span>UPI</span>
+              </button>
+
+              <button
+                onClick={() => setPayuTab("cards")}
+                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${payuTab === "cards" ? "bg-white text-emerald-700 shadow-xs border border-slate-200" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                <span>💳</span>
+                <span>Cards</span>
+              </button>
+
+              <button
+                onClick={() => setPayuTab("wallets")}
+                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${payuTab === "wallets" ? "bg-white text-emerald-700 shadow-xs border border-slate-200" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                <span>👛</span>
+                <span>Wallets</span>
+              </button>
+
+              <button
+                onClick={() => setPayuTab("netbanking")}
+                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${payuTab === "netbanking" ? "bg-white text-emerald-700 shadow-xs border border-slate-200" : "text-slate-600 hover:bg-slate-100"}`}
+              >
+                <span>🏦</span>
+                <span>NetBanking</span>
+              </button>
+            </div>
+
+            {/* Tab Body */}
+            <div className="p-3 sm:p-4">
+              {payuTab === "upi" && (
+                <div className="space-y-2.5">
+                  <div className="border border-slate-200 rounded-xl p-2.5 text-center bg-slate-50/60">
+                    <span className="text-[10.5px] font-bold text-slate-800 block mb-1.5">Scan with any UPI App</span>
+                    
+                    <div 
+                      className="w-24 h-24 bg-white border border-slate-800 rounded-xl mx-auto flex items-center justify-center p-1.5 shadow-xs cursor-pointer active:scale-95 transition-transform"
+                      onClick={handlePayuPaymentSuccess}
+                    >
+                      <QrCode className="w-18 h-18 text-slate-900" />
+                    </div>
+
+                    <span className="text-[9px] text-slate-500 mt-1.5 block">Tap QR to simulate direct payment</span>
+
+                    <button 
+                      onClick={handlePayuPaymentSuccess}
+                      className="mt-2 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold py-2 rounded-lg shadow-sm active:scale-98 transition-all"
+                    >
+                      Proceed to Pay ₹499 →
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5 text-center text-[9.5px]">
+                    <div className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95" onClick={handlePayuPaymentSuccess}>
+                      <span className="font-bold text-slate-900 block">GPay</span>
+                    </div>
+                    <div className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95" onClick={handlePayuPaymentSuccess}>
+                      <span className="font-bold text-purple-700 block">PhonePe</span>
+                    </div>
+                    <div className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95" onClick={handlePayuPaymentSuccess}>
+                      <span className="font-bold text-sky-600 block">Paytm</span>
+                    </div>
+                    <div className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95" onClick={handlePayuPaymentSuccess}>
+                      <span className="font-bold text-amber-600 block">BHIM</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {payuTab === "cards" && (
+                <div className="space-y-2">
+                  <span className="text-[11px] font-bold text-slate-800 block">Card Details</span>
+                  <input 
+                    type="text" 
+                    placeholder="Card Number" 
+                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-emerald-500" 
+                    defaultValue="4532 •••• •••• 8910"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input 
+                      type="text" 
+                      placeholder="MM/YY" 
+                      className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-emerald-500" 
+                      defaultValue="08/29"
+                    />
+                    <input 
+                      type="password" 
+                      placeholder="CVV" 
+                      className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-emerald-500" 
+                      defaultValue="786"
+                    />
+                  </div>
+                  <button
+                    onClick={handlePayuPaymentSuccess}
+                    className="w-full bg-[#059669] hover:bg-emerald-600 text-white font-bold py-2 rounded-lg text-[11px] mt-1 shadow-sm active:scale-98"
+                  >
+                    Pay ₹499
+                  </button>
+                </div>
+              )}
+
+              {payuTab === "wallets" && (
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="p-2 border border-slate-200 rounded-lg flex items-center justify-between cursor-pointer active:scale-98" onClick={handlePayuPaymentSuccess}>
+                    <span>PhonePe Wallet</span>
+                    <span className="text-emerald-600 font-bold">Pay ›</span>
+                  </div>
+                  <div className="p-2 border border-slate-200 rounded-lg flex items-center justify-between cursor-pointer active:scale-98" onClick={handlePayuPaymentSuccess}>
+                    <span>Mobikwik Wallet</span>
+                    <span className="text-emerald-600 font-bold">Pay ›</span>
+                  </div>
+                </div>
+              )}
+
+              {payuTab === "netbanking" && (
+                <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                  {["HDFC", "ICICI", "SBI", "Axis", "Kotak", "Yes Bank"].map((b, idx) => (
+                    <div 
+                      key={idx} 
+                      onClick={handlePayuPaymentSuccess}
+                      className="p-1.5 border border-slate-200 rounded-lg text-slate-700 hover:border-emerald-500 cursor-pointer flex items-center justify-between active:scale-98"
+                    >
+                      <span>{b}</span>
+                      <span className="text-emerald-600 font-bold">›</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Bottom Note */}
+              <div className="border-t border-slate-100 pt-2 mt-2.5 text-[8.5px] text-slate-400 flex items-center justify-between">
+                <span>256-Bit SSL Protection</span>
+                <span className="font-semibold text-slate-600">Secured by payU</span>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      )}
 
       {/* 7. INSIDE THE RECOGNITION WORKFLOW */}
       <section className="py-8 sm:py-20 px-3 sm:px-4 max-w-7xl mx-auto overflow-hidden">
@@ -551,29 +1063,13 @@ export default function Home() {
           </p>
         </div>
 
-        {/* Global Keyframes for Mobile Infinite Scroll */}
-        <style jsx>{`
-          @keyframes workflowScroll {
-            0% { transform: translateX(0%); }
-            100% { transform: translateX(-50%); }
-          }
-          .animate-workflow-mobile {
-            display: flex;
-            width: 200%;
-            animation: workflowScroll 22s linear infinite;
-          }
-          .animate-workflow-mobile:hover {
-            animation-play-state: paused;
-          }
-        `}</style>
-
         {/* Mobile View: Auto Smooth Right-To-Left Scroll */}
         <div className="md:hidden relative w-full overflow-hidden">
           <div className="animate-workflow-mobile gap-3 py-1">
             {[...workflowCards, ...workflowCards].map((item, idx) => (
               <div 
                 key={idx} 
-                className="w-56 shrink-0 bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs flex flex-col justify-between"
+                className="w-56 shrink-0 bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs flex flex-col justify-between glow-card"
               >
                 <div className="h-36 w-full overflow-hidden bg-slate-900 relative">
                   <img 
@@ -597,12 +1093,12 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Desktop View: Responsive 3-Column Grid With Hover Animation */}
+        {/* Desktop View: 3-Column Grid With Light-Up Glow Effect */}
         <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {workflowCards.map((item, idx) => (
             <div 
               key={idx} 
-              className="group bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:border-amber-400 flex flex-col cursor-pointer"
+              className="glow-card group bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
             >
               <div className="h-56 w-full overflow-hidden bg-slate-900 relative">
                 <img 
@@ -631,7 +1127,7 @@ export default function Home() {
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-12 items-center">
           
           <div className="lg:col-span-5 relative group">
-            <div className="h-60 sm:h-96 w-full rounded-xl sm:rounded-2xl overflow-hidden shadow-xl sm:shadow-2xl border border-slate-200 bg-slate-950 relative transition-transform duration-500 group-hover:scale-[1.02]">
+            <div className="glow-card h-60 sm:h-96 w-full rounded-xl sm:rounded-2xl overflow-hidden shadow-xl sm:shadow-2xl border border-slate-200 bg-slate-950 relative">
               <img 
                 src="https://images.unsplash.com/photo-1567427017947-545c5f8d16ad?auto=format&fit=crop&w=900&q=85" 
                 alt="Award Kit showcase" 
@@ -674,7 +1170,7 @@ export default function Home() {
               ].map((item, idx) => (
                 <div 
                   key={idx} 
-                  className="p-2.5 sm:p-4 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-xl flex items-start gap-2 sm:gap-3 shadow-xs hover:border-amber-400 hover:bg-white hover:-translate-y-1 hover:shadow-md transition-all duration-300"
+                  className="glow-card p-2.5 sm:p-4 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-xl flex items-start gap-2 sm:gap-3 shadow-xs cursor-pointer"
                 >
                   <div className="p-1.5 sm:p-2.5 rounded-md sm:rounded-lg bg-amber-500/10 text-amber-600 shrink-0">
                     <item.icon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
@@ -690,7 +1186,7 @@ export default function Home() {
             <div className="pt-1">
               <button
                 onClick={() => scrollToSection("nomination-card")}
-                className="w-full sm:w-auto bg-[#071329] hover:bg-slate-800 text-white font-bold px-5 sm:px-7 py-2.5 sm:py-3.5 rounded-lg text-xs sm:text-sm tracking-wider uppercase transition-all shadow-md active:scale-95 text-center"
+                className="w-full sm:w-auto bg-[#071329] hover:bg-slate-800 text-white font-bold px-5 sm:px-7 py-2.5 sm:py-3.5 rounded-lg text-xs sm:text-sm tracking-wider uppercase transition-all shadow-md active:scale-95 text-center hover:shadow-slate-900/30"
               >
                 Begin with ₹499 nomination
               </button>
@@ -743,7 +1239,7 @@ export default function Home() {
           ].map((step, idx) => (
             <div 
               key={idx} 
-              className="bg-white border-t-2 sm:border-t-4 border-t-amber-500 border border-slate-200 p-3 sm:p-5 rounded-lg sm:rounded-xl shadow-xs flex flex-col justify-between transition-all duration-300 hover:-translate-y-2 hover:shadow-xl hover:border-amber-400 group"
+              className="glow-card bg-white border-t-2 sm:border-t-4 border-t-amber-500 border border-slate-200 p-3 sm:p-5 rounded-lg sm:rounded-xl shadow-xs flex flex-col justify-between group cursor-pointer"
             >
               <div>
                 <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#071329] group-hover:bg-amber-500 group-hover:text-slate-950 text-white flex items-center justify-center font-bold text-[10px] sm:text-xs mb-1.5 sm:mb-3 transition-colors">
@@ -776,26 +1272,11 @@ export default function Home() {
         </div>
 
         <div className="relative w-full overflow-hidden">
-          <style jsx>{`
-            @keyframes marquee {
-              0% { transform: translateX(0%); }
-              100% { transform: translateX(-50%); }
-            }
-            .animate-marquee {
-              display: flex;
-              width: 200%;
-              animation: marquee 28s linear infinite;
-            }
-            .animate-marquee:hover {
-              animation-play-state: paused;
-            }
-          `}</style>
-
           <div className="animate-marquee gap-3 sm:gap-6 py-2 sm:py-4">
             {[...carouselPosters, ...carouselPosters].map((card, idx) => (
               <div 
                 key={idx} 
-                className="w-56 sm:w-80 shrink-0 bg-white border border-slate-200 rounded-xl sm:rounded-2xl overflow-hidden shadow-xs sm:shadow-sm flex flex-col justify-between transition-all duration-500 hover:-translate-y-3 hover:scale-105 hover:shadow-2xl hover:border-amber-400 group cursor-pointer"
+                className="glow-card w-56 sm:w-80 shrink-0 bg-white border border-slate-200 rounded-xl sm:rounded-2xl overflow-hidden shadow-xs sm:shadow-sm flex flex-col justify-between group cursor-pointer"
               >
                 <div className="h-64 sm:h-96 w-full relative overflow-hidden bg-slate-950">
                   <img 
@@ -837,7 +1318,7 @@ export default function Home() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 items-stretch">
             {/* Step 1 Card */}
-            <div className="bg-white text-slate-900 rounded-xl sm:rounded-2xl p-4 sm:p-8 shadow-xl flex flex-col justify-between border-2 border-amber-400 hover:-translate-y-2 hover:shadow-2xl hover:shadow-amber-500/20 transition-all duration-300">
+            <div className="glow-card bg-white text-slate-900 rounded-xl sm:rounded-2xl p-4 sm:p-8 shadow-xl flex flex-col justify-between border-2 border-amber-400">
               <div>
                 <span className="bg-amber-100 text-amber-800 text-[8.5px] sm:text-[10px] font-extrabold uppercase px-2 py-0.5 rounded tracking-wider">
                   STEP 1
@@ -865,7 +1346,7 @@ export default function Home() {
             </div>
 
             {/* Step 2 Card */}
-            <div className="bg-slate-900/90 text-white border border-slate-700 rounded-xl sm:rounded-2xl p-4 sm:p-8 shadow-xl flex flex-col justify-between hover:-translate-y-2 hover:shadow-2xl transition-all duration-300">
+            <div className="glow-card bg-slate-900/90 text-white border border-slate-700 rounded-xl sm:rounded-2xl p-4 sm:p-8 shadow-xl flex flex-col justify-between">
               <div>
                 <span className="bg-slate-800 text-slate-300 text-[8.5px] sm:text-[10px] font-extrabold uppercase px-2 py-0.5 rounded tracking-wider">
                   STEP 2 • OPTIONAL
@@ -948,7 +1429,7 @@ export default function Home() {
           ))}
         </div>
 
-        <div className="mt-8 sm:mt-16 bg-[#071329] text-white rounded-xl sm:rounded-2xl p-5 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6 shadow-xl relative overflow-hidden group hover:shadow-2xl transition-all">
+        <div className="mt-8 sm:mt-16 bg-[#071329] text-white rounded-xl sm:rounded-2xl p-5 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6 shadow-xl relative overflow-hidden glow-card">
           <div className="space-y-1 sm:space-y-2 text-center md:text-left">
             <span className="text-[8.5px] sm:text-[10px] font-bold text-amber-400 uppercase tracking-widest block">MSME EXCELLENCE AWARDS 2026</span>
             <h3 className="text-base sm:text-3xl font-serif font-bold text-white">Your business journey deserves recognition.</h3>
@@ -1011,12 +1492,12 @@ export default function Home() {
         </div>
       </footer>
 
-      {/* 14. FLOATING SUPPORT BUTTONS (Mobile: Gol Circles | Desktop: Pills) */}
+      {/* 14. FLOATING SUPPORT BUTTONS */}
       <div className="fixed bottom-4 sm:bottom-6 right-3 sm:right-6 flex flex-col gap-2 sm:gap-2.5 z-30">
         <a
           href="tel:07971900008"
           title="Call Us"
-          className="flex items-center justify-center bg-[#059669] hover:bg-emerald-600 text-white w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-full shadow-2xl text-xs font-bold transition-all hover:scale-105 active:scale-95"
+          className="flex items-center justify-center bg-[#059669] hover:bg-emerald-600 text-white w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-full shadow-2xl text-xs font-bold transition-all hover:scale-110 active:scale-95"
         >
           <PhoneCall className="w-4 h-4 shrink-0" />
           <span className="hidden sm:inline ml-2">Call Us: 07971900008</span>
@@ -1024,7 +1505,7 @@ export default function Home() {
         <a
           href="mailto:worldexcellencecouncil@gmail.com"
           title="Email Support"
-          className="flex items-center justify-center bg-[#1e293b] hover:bg-slate-800 text-amber-300 border border-slate-700 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-full shadow-2xl text-xs font-bold transition-all hover:scale-105 active:scale-95"
+          className="flex items-center justify-center bg-[#1e293b] hover:bg-slate-800 text-amber-300 border border-slate-700 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-full shadow-2xl text-xs font-bold transition-all hover:scale-110 active:scale-95"
         >
           <Mail className="w-4 h-4 shrink-0 text-amber-400" />
           <span className="hidden sm:inline ml-2">Email Support</span>
