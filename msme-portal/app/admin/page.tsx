@@ -10,7 +10,13 @@ import {
   query, 
   orderBy 
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { 
+  signInWithEmailAndPassword, 
+  onAuthStateChanged, 
+  signOut,
+  User 
+} from "firebase/auth";
+import { db, auth } from "@/lib/firebase";
 
 interface Lead {
   id: string;
@@ -25,9 +31,23 @@ interface Lead {
   pincode?: string;
 }
 
+// Customer ke Name (first 2 letters) + Mobile (last 2 digits) se ID banane ka helper
+export function generateCustomerId(name: string, contact: string): string {
+  const cleanName = (name || "XX").replace(/[^a-zA-Z]/g, "").toUpperCase();
+  const namePart = (cleanName + "X").slice(0, 2);
+  const cleanPhone = (contact || "00").replace(/\D/g, "");
+  const phonePart = cleanPhone.slice(-2).padStart(2, "0");
+  return `${namePart}${phonePart}`;
+}
+
 export default function AdminDashboard() {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [emailInput, setEmailInput] = useState<string>("");
   const [passwordInput, setPasswordInput] = useState<string>("");
+  const [loginError, setLoginError] = useState<string>("");
+  const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
+
   const [activeTab, setActiveTab] = useState<"all" | "completed" | "pending" | "settings">("all");
   const [leads, setLeads] = useState<Lead[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -35,17 +55,46 @@ export default function AdminDashboard() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isAddingDummy, setIsAddingDummy] = useState<boolean>(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  // Payment Link Copied Clean Modal State
+  const [copiedPayLink, setCopiedPayLink] = useState<string | null>(null);
+
+  // Delete Confirmation Modal States
+  const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState<string>("");
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  // Firebase Auth Session Listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (passwordInput === "admin@msme2026") {
-      setIsAuthenticated(true);
-    } else {
-      alert("Galat password! Sahi master password enter karein.");
+    setLoginError("");
+    setIsLoggingIn(true);
+    try {
+      await signInWithEmailAndPassword(auth, emailInput.trim(), passwordInput);
+    } catch (err: any) {
+      if (err.code === "auth/invalid-credential" || err.code === "auth/wrong-password" || err.code === "auth/user-not-found") {
+        setLoginError("Invalid Email ID or Password. Please try again.");
+      } else {
+        setLoginError(err.message || "Login failed. Please check credentials.");
+      }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
+  const handleLogout = async () => {
+    await signOut(auth);
+  };
+
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!user) return;
 
     try {
       const q = query(collection(db, "nominations"), orderBy("createdAt", "desc"));
@@ -60,14 +109,14 @@ export default function AdminDashboard() {
     } catch (e) {
       console.error(e);
     }
-  }, [isAuthenticated]);
+  }, [user]);
 
   // Dummy customer inject karne ka function
   const handleAddDummyLeads = async () => {
     setIsAddingDummy(true);
     const demoData = [
       {
-        id: "MSME-2026-001",
+        id: generateCustomerId("Rajesh Sharma", "9876543210"), // RA10
         name: "Rajesh Sharma",
         contact: "9876543210",
         email: "rajesh@sharmatech.in",
@@ -80,7 +129,7 @@ export default function AdminDashboard() {
         createdAt: new Date().toISOString()
       },
       {
-        id: "MSME-2026-002",
+        id: generateCustomerId("Pooja Verma", "9811223344"), // PO44
         name: "Pooja Verma",
         contact: "9811223344",
         email: "pooja.v@luxeorganics.com",
@@ -93,7 +142,7 @@ export default function AdminDashboard() {
         createdAt: new Date(Date.now() - 3600000).toISOString()
       },
       {
-        id: "MSME-2026-003",
+        id: generateCustomerId("Amit Singhal", "9988776655"), // AM55
         name: "Amit Singhal",
         contact: "9988776655",
         email: "amit@singhalconsultancy.in",
@@ -106,7 +155,7 @@ export default function AdminDashboard() {
         createdAt: new Date(Date.now() - 7200000).toISOString()
       },
       {
-        id: "MSME-2026-004",
+        id: generateCustomerId("Vikram Chauhan", "9123456780"), // VI80
         name: "Vikram Chauhan",
         contact: "9123456780",
         email: "vikram@chauhanlogistics.in",
@@ -124,7 +173,6 @@ export default function AdminDashboard() {
       for (const item of demoData) {
         await setDoc(doc(db, "nominations", item.id), item);
       }
-      alert("4 Demo Customers successfully add ho gaye!");
     } catch (err: any) {
       alert("Data insert error: " + err.message);
     } finally {
@@ -132,14 +180,29 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleDelete = async (id: string, name?: string) => {
-    if (!window.confirm(`Kya aap ${name || "is lead"} ko permanently delete karna chahte hain?`)) return;
+  // Delete Popup Open Karne Ke Liye
+  const openDeleteModal = (lead: Lead) => {
+    setDeleteTarget(lead);
+    setDeleteConfirmInput("");
+  };
 
+  // ID Verify Hone Ke Baad Permanently Delete Karne Ke Liye
+  const confirmAndDeleteLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+
+    if (deleteConfirmInput.trim() !== deleteTarget.id) return;
+
+    setIsDeleting(true);
     try {
-      await deleteDoc(doc(db, "nominations", id));
-      if (selectedLead?.id === id) setSelectedLead(null);
+      await deleteDoc(doc(db, "nominations", deleteTarget.id));
+      if (selectedLead?.id === deleteTarget.id) setSelectedLead(null);
+      setDeleteTarget(null);
+      setDeleteConfirmInput("");
     } catch (err: any) {
       alert("Delete error: " + err.message);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -152,10 +215,10 @@ export default function AdminDashboard() {
   };
 
   const exportToCSV = () => {
-    if (leads.length === 0) return alert("Export ke liye koi data nahi hai!");
-    const headers = ["ID,Name,Contact,Email,Status,Category,Brand,TrophyInscription,Address,Pincode"];
-    const rows = leads.map(l => 
-      `"${l.id}","${l.name || ""}","${l.contact || ""}","${l.email || ""}","${l.status || ""}","${l.category || ""}","${l.brandName || ""}","${l.trophyInscription || ""}","${(l.address || "").replace(/"/g, '""')}","${l.pincode || ""}"`
+    if (leads.length === 0) return;
+    const headers = ["SNo,ID,Name,Contact,Email,Status,Category,Brand,TrophyInscription,Address,Pincode"];
+    const rows = leads.map((l, i) => 
+      `"${i + 1}","${l.id}","${l.name || ""}","${l.contact || ""}","${l.email || ""}","${l.status || ""}","${l.category || ""}","${l.brandName || ""}","${l.trophyInscription || ""}","${(l.address || "").replace(/"/g, '""')}","${l.pincode || ""}"`
     );
     const blob = new Blob([[headers, ...rows].join("\n")], { type: "text/csv" });
     const url = window.URL.createObjectURL(blob);
@@ -213,25 +276,63 @@ export default function AdminDashboard() {
       );
     });
 
-  if (!isAuthenticated) {
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#f4f6fa] flex items-center justify-center">
+        <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="min-h-screen bg-[#f4f6fa] flex items-center justify-center p-4">
-        <form onSubmit={handleLogin} className="bg-white border border-slate-200/80 p-8 rounded-2xl shadow-xl shadow-slate-200/50 w-full max-w-sm text-center">
+        <form onSubmit={handleLogin} className="bg-white border border-slate-200/80 p-8 rounded-2xl shadow-xl shadow-slate-200/50 w-full max-w-sm">
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-2xl mx-auto mb-4 border border-emerald-100 font-bold">
             🔒
           </div>
-          <h2 className="text-xl font-extrabold text-slate-800 mb-1 tracking-tight">MSME Admin Desk</h2>
-          <p className="text-xs text-slate-400 mb-6">Enter master password to access console</p>
-          <input
-            type="password"
-            placeholder="Master Password"
-            value={passwordInput}
-            onChange={(e) => setPasswordInput(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-sm mb-4 outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
-            autoFocus
-          />
-          <button type="submit" className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm transition shadow-sm">
-            Unlock Console
+          <h2 className="text-xl font-extrabold text-slate-800 mb-1 tracking-tight text-center">MSME Admin Desk</h2>
+          <p className="text-xs text-slate-400 mb-6 text-center">Sign in with your Admin Email & Password</p>
+
+          {loginError && (
+            <div className="mb-4 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs font-medium text-center">
+              {loginError}
+            </div>
+          )}
+
+          <div className="space-y-3 mb-5">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Admin Email (User ID)</label>
+              <input
+                type="email"
+                placeholder="admin@msme.in"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                required
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-sm outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
+                autoFocus
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Password</label>
+              <input
+                type="password"
+                placeholder="••••••••••••"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                required
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-sm outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
+              />
+            </div>
+          </div>
+
+          <button 
+            type="submit" 
+            disabled={isLoggingIn}
+            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm transition shadow-sm"
+          >
+            {isLoggingIn ? "Verifying..." : "Unlock Console"}
           </button>
         </form>
       </div>
@@ -317,22 +418,17 @@ export default function AdminDashboard() {
           </nav>
         </div>
 
-        <div className="p-4 border-t border-white/5 bg-[#141d2b]/60 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs">
-              A
-            </div>
-            <div className="leading-tight text-left">
-              <p className="text-xs font-bold text-white">Admin</p>
-              <p className="text-[10px] text-slate-400">Security Active</p>
-            </div>
+        {/* Clean Footer without Circle Icon + Clear Logout Button */}
+        <div className="p-4 border-t border-white/5 bg-[#141d2b]/80 space-y-3">
+          <div className="leading-tight text-left truncate px-1">
+            <p className="text-xs font-bold text-white truncate">{user.email}</p>
+            <p className="text-[10px] text-emerald-400 font-medium mt-0.5">● Admin Session Active</p>
           </div>
           <button
-            onClick={() => setIsAuthenticated(false)}
-            className="text-slate-400 hover:text-rose-400 transition text-xs p-1"
-            title="Logout"
+            onClick={handleLogout}
+            className="w-full py-2 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-600 text-rose-400 hover:text-white border border-rose-500/20 hover:border-rose-600 transition text-xs font-bold flex items-center justify-center gap-2"
           >
-            ✕
+            <span>Logout</span>
           </button>
         </div>
       </aside>
@@ -349,7 +445,6 @@ export default function AdminDashboard() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {/* Direct Add Demo Button */}
             <button
               onClick={handleAddDummyLeads}
               disabled={isAddingDummy}
@@ -364,15 +459,36 @@ export default function AdminDashboard() {
             >
               <span>📊 Export CSV</span>
             </button>
+
+            <button
+              onClick={handleLogout}
+              className="px-3.5 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 hover:border-rose-600 text-xs font-bold rounded-lg transition"
+            >
+              Logout
+            </button>
           </div>
         </header>
 
         <main className="p-8 space-y-6">
           {activeTab === "settings" ? (
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-6 max-w-md shadow-xs space-y-3">
-              <h3 className="text-sm font-bold text-slate-800">Admin Settings</h3>
-              <p className="text-xs text-slate-500">Master password: <span className="font-mono font-bold text-slate-700">admin@msme2026</span></p>
-              <p className="text-xs text-slate-500">Database collection: <span className="font-mono text-emerald-600">nominations</span></p>
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-6 max-w-md shadow-xs space-y-4">
+              <div className="border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-extrabold text-slate-800">Admin Account & Session</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">MSME Excellence Awards 2026 Control Panel</p>
+              </div>
+              <div className="space-y-2 text-xs text-slate-600">
+                <p>Logged in as: <span className="font-mono font-bold text-slate-900">{user.email}</span></p>
+                <p>Session Status: <span className="font-semibold text-emerald-600">Verified & Encrypted</span></p>
+                <p>Database Collection: <span className="font-mono text-emerald-600">nominations</span></p>
+              </div>
+              <div className="pt-2">
+                <button
+                  onClick={handleLogout}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition shadow-xs"
+                >
+                  Logout from Admin Panel
+                </button>
+              </div>
             </div>
           ) : (
             <>
@@ -521,13 +637,13 @@ export default function AdminDashboard() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50/75 text-slate-500 uppercase font-bold text-[10px] border-b border-slate-100 tracking-wider">
                       <tr>
-                        <th className="py-3 px-4">ID</th>
+                        <th className="py-3 px-4"># / ID</th>
                         <th className="py-3 px-4">Applicant</th>
                         <th className="py-3 px-4">Contact</th>
                         <th className="py-3 px-4">Email</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4 text-center">Action</th>
-                        <th className="py-3 px-3 text-center">Del</th>
+                        <th className="py-3 px-3 text-center">Delete</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-600">
@@ -538,16 +654,24 @@ export default function AdminDashboard() {
                           </td>
                         </tr>
                       ) : (
-                        filteredLeads.map((lead) => {
+                        filteredLeads.map((lead, idx) => {
                           const isCompleted = lead.status === "completed";
                           const origin = typeof window !== "undefined" ? window.location.origin : "";
-                          const waText = encodeURIComponent(
-                            `Namaste ${lead.name || ""}, aapka MSME Awards form adhura hai. Kripya yahan se complete karein: ${origin}/step2?id=${lead.id}`
-                          );
+                          
+                          // Shuddh Hindi (Devanagari) WhatsApp Message
+                          const hindiMessage = `नमस्ते ${lead.name || ""}, आपका MSME Excellence Awards 2026 का पंजीकरण (Registration) अभी अधूरा है। कृपया नीचे दिए गए लिंक पर क्लिक करके अपना फॉर्म और विवरण पूरा करें: ${origin}/step2?id=${lead.id}`;
+                          const waText = encodeURIComponent(hindiMessage);
 
                           return (
                             <tr key={lead.id} className="hover:bg-slate-50/60 transition">
-                              <td className="py-3 px-4 font-mono font-bold text-slate-900">{lead.id}</td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                <div className="flex items-center gap-2">
+                                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px] font-bold">
+                                    {idx + 1}
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900">{lead.id}</span>
+                                </div>
+                              </td>
                               <td className="py-3 px-4 font-semibold text-slate-800">{lead.name || "—"}</td>
                               <td className="py-3 px-4 font-mono text-slate-600">{lead.contact || "—"}</td>
                               <td className="py-3 px-4 text-slate-500">{lead.email || "—"}</td>
@@ -571,7 +695,7 @@ export default function AdminDashboard() {
                                     View Detail
                                   </button>
                                 ) : (
-                                  <div className="flex items-center justify-center gap-1.5">
+                                  <div className="flex items-center justify-center gap-2">
                                     <button
                                       onClick={() => handleCopyLink(lead)}
                                       className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-lg text-[11px] font-semibold transition shadow-xs"
@@ -583,10 +707,12 @@ export default function AdminDashboard() {
                                         href={`https://wa.me/${lead.contact.replace(/\D/g, "")}?text=${waText}`}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="p-1 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-xs"
-                                        title="WhatsApp follow-up"
+                                        className="w-7 h-7 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-lg flex items-center justify-center shadow-xs transition"
+                                        title="Send Hindi WhatsApp Reminder"
                                       >
-                                        💬
+                                        <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                                          <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824zm-3.423-14.416c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm.029 18.88c-1.161 0-2.305-.292-3.318-.844l-3.677.964.984-3.595c-.607-1.052-.927-2.246-.926-3.468.001-3.825 3.113-6.937 6.937-6.937 1.856.001 3.598.723 4.907 2.034 1.31 1.311 2.031 3.054 2.03 4.908-.001 3.825-3.113 6.938-6.937 6.938z" />
+                                        </svg>
                                       </a>
                                     )}
                                   </div>
@@ -594,11 +720,13 @@ export default function AdminDashboard() {
                               </td>
                               <td className="py-3 px-3 text-center">
                                 <button
-                                  onClick={() => handleDelete(lead.id, lead.name)}
-                                  className="text-slate-400 hover:text-rose-600 text-sm p-1 transition"
+                                  onClick={() => openDeleteModal(lead)}
+                                  className="w-7 h-7 mx-auto rounded-lg bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-400 hover:text-rose-600 flex items-center justify-center transition shadow-2xs"
                                   title="Delete permanently"
                                 >
-                                  🗑️
+                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
                                 </button>
                               </td>
                             </tr>
@@ -664,7 +792,7 @@ export default function AdminDashboard() {
                   const origin = typeof window !== "undefined" ? window.location.origin : "";
                   const payUrl = `${origin}/pay-final?id=${selectedLead.id}&amount=3999`;
                   navigator.clipboard.writeText(payUrl);
-                  alert(`₹3,999 Link Copied:\n${payUrl}`);
+                  setCopiedPayLink(payUrl);
                 }}
                 className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition shadow-xs"
               >
@@ -672,6 +800,122 @@ export default function AdminDashboard() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Clean Custom Payment Link Copied Modal (Replaces Browser Alert) */}
+      {copiedPayLink && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="p-5 pb-0 flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Payment Link Copied</h3>
+                  <p className="text-[11px] text-slate-400 font-medium">₹3,999 checkout link copied to clipboard</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCopiedPayLink(null)}
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center text-xs font-bold transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 font-mono text-xs text-slate-700 break-all select-all">
+                {copiedPayLink}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setCopiedPayLink(null)}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-xs"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ID Confirmation Delete Modal (English) */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={confirmAndDeleteLead}
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
+          >
+            <div className="p-5 pb-0 flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Delete Nomination Record</h3>
+                  <p className="text-[11px] text-slate-400 font-medium">This action cannot be undone</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center text-xs font-bold transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-600 leading-relaxed">
+              <p>
+                You are about to permanently delete the application record for{" "}
+                <strong className="text-slate-900">{deleteTarget.name || "this applicant"}</strong>.
+              </p>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                <p className="text-[11px] text-slate-500">
+                  Please type{" "}
+                  <span className="font-mono font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 select-all">
+                    {deleteTarget.id}
+                  </span>{" "}
+                  to confirm deletion:
+                </p>
+                <input
+                  type="text"
+                  placeholder={`Enter ${deleteTarget.id}`}
+                  value={deleteConfirmInput}
+                  onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-900 font-mono text-sm outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition"
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isDeleting || deleteConfirmInput.trim() !== deleteTarget.id}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition shadow-xs"
+              >
+                {isDeleting ? "Deleting..." : "Delete Record"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
