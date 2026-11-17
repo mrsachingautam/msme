@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { doc, setDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
 import { 
   Award, 
   CheckCircle2, 
@@ -20,11 +22,17 @@ import {
   ArrowRight, 
   Menu, 
   X,
-  QrCode,
-  Lock,
-  ChevronRight,
-  Search
+  QrCode
 } from "lucide-react";
+
+// Helper to generate Customer ID from Name (first 2 letters) + Mobile (last 2 digits)
+function generateCustomerId(name: string, contact: string): string {
+  const cleanName = (name || "XX").replace(/[^a-zA-Z]/g, "").toUpperCase();
+  const namePart = (cleanName + "X").slice(0, 2);
+  const cleanPhone = (contact || "00").replace(/\D/g, "");
+  const phonePart = cleanPhone.slice(-2).padStart(2, "0");
+  return `${namePart}${phonePart}`;
+}
 
 export default function Home() {
   const [formData, setFormData] = useState({
@@ -34,16 +42,23 @@ export default function Home() {
     termsAccepted: false,
   });
 
-  // Step 2 Form Data (Unlocked after PayU payment)
+  // Generated Customer ID (e.g. SA95, PO44)
+  const [customerId, setCustomerId] = useState<string>("");
+
+  // Step 2 Form Data (Amazon-style Structured Courier Address + Award Details)
   const [step2Data, setStep2Data] = useState({
     businessName: "",
     category: "Manufacturing & Engineering",
     trophyText: "",
     gstUdyam: "",
-    address: "",
-    city: "",
     pincode: "",
+    flatHouse: "",
+    areaStreet: "",
+    landmark: "",
+    city: "",
+    state: "",
   });
+  const [isLocating, setIsLocating] = useState(false);
 
   // Flow States: 'form1' | 'redirecting' | 'payu' | 'form2' | 'completed'
   const [payState, setPayState] = useState<"form1" | "redirecting" | "payu" | "form2" | "completed">("form1");
@@ -55,16 +70,24 @@ export default function Home() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timeLeft, setTimeLeft] = useState({ hours: 9, minutes: 24, seconds: 12 });
 
-  // URL check for real payment return
+  // URL check for payment return
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
+      const urlId = params.get("id");
+      if (urlId) {
+        setCustomerId(urlId);
+      } else {
+        const savedId = localStorage.getItem("msme_active_id");
+        if (savedId) setCustomerId(savedId);
+      }
+
       if (params.get("payment") === "success") {
         setPayState("form2");
         const el = document.getElementById("nomination-card");
         if (el) el.scrollIntoView({ behavior: "smooth" });
       } else if (params.get("payment") === "failed") {
-        alert("Payment poori nahi ho saki ya cancel ho gayi. Kripya dobara try karein.");
+        alert("Payment could not be completed or was cancelled. Please try again.");
       }
     }
   }, []);
@@ -91,29 +114,110 @@ export default function Home() {
     setFormData({ ...formData, [name]: type === "checkbox" ? checked : value });
   };
 
-  const handleStep2Change = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+  const handleStep2Change = async (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    setStep2Data({ ...step2Data, [name]: value });
+
+    if (name === "pincode") {
+      const cleanedPin = value.replace(/\D/g, "").slice(0, 6);
+      setStep2Data((prev) => ({ ...prev, pincode: cleanedPin }));
+
+      // Auto-fill City and State when 6 digits are entered
+      if (cleanedPin.length === 6) {
+        try {
+          const res = await fetch(`https://api.postalpincode.in/pincode/${cleanedPin}`);
+          const data = await res.json();
+          if (data?.[0]?.Status === "Success" && data[0].PostOffice?.[0]) {
+            const po = data[0].PostOffice[0];
+            setStep2Data((prev) => ({
+              ...prev,
+              pincode: cleanedPin,
+              city: po.District || prev.city,
+              state: po.State || prev.state,
+            }));
+          }
+        } catch {
+          // Silent fallback if offline
+        }
+      }
+      return;
+    }
+
+    setStep2Data((prev) => ({ ...prev, [name]: value }));
   };
 
-  // Real PayU Hash Generation + Redirect Flow
+  // Autofill address using current GPS location
+  const handleAutofillLocation = () => {
+    if (!navigator.geolocation) {
+      alert("Geolocation is not supported by your browser.");
+      return;
+    }
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
+          );
+          const data = await res.json();
+          const addr = data.address || {};
+          setStep2Data((prev) => ({
+            ...prev,
+            pincode: (addr.postcode || prev.pincode).replace(/\D/g, "").slice(0, 6),
+            areaStreet: [addr.road, addr.suburb, addr.neighbourhood].filter(Boolean).join(", ") || prev.areaStreet,
+            city: addr.city || addr.town || addr.state_district || prev.city,
+            state: addr.state || prev.state,
+          }));
+        } catch {
+          alert("Unable to fetch your location. Please enter your address manually.");
+        } finally {
+          setIsLocating(false);
+        }
+      },
+      () => {
+        alert("Location permission denied. Please enter your address manually.");
+        setIsLocating(false);
+      }
+    );
+  };
+
+  // Step 1 Submit: Save Pending Lead to Firestore + Generate ID + Open PayU
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
     setLoading(true);
     setPayState("redirecting");
 
+    const generatedId = generateCustomerId(formData.fullName, formData.phone);
+    setCustomerId(generatedId);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("msme_active_id", generatedId);
+    }
+
     try {
+      await setDoc(
+        doc(db, "nominations", generatedId),
+        {
+          id: generatedId,
+          name: formData.fullName.trim(),
+          contact: formData.phone.trim(),
+          email: formData.email.trim(),
+          status: "pending",
+          createdAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+
       const res = await fetch("/api/payu", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, customerId: generatedId }),
       });
 
       const data = await res.json();
 
       if (!res.ok || data.error) {
-        alert(data.error || "Payment gateway load karne mein samasya aayi.");
+        alert(data.error || "Unable to load the payment gateway. Please try again.");
         setPayState("form1");
         setLoading(false);
         return;
@@ -123,30 +227,75 @@ export default function Home() {
       setLoading(false);
       setPayState("payu");
     } catch (err) {
-      alert("Server connection error. Kripya dobara try karein.");
+      alert("Server connection error. Please check your internet and try again.");
       setPayState("form1");
       setLoading(false);
     }
   };
 
- // Real PayU POST Redirection or Simulation Success
+  // PayU Payment Success -> Unlock Step 2
   const handlePayuPaymentSuccess = () => {
     setLoading(true);
     setTimeout(() => {
       setLoading(false);
       setPayState("form2");
       scrollToSection("nomination-card");
-    }, 800);
+    }, 600);
   };
 
-  // Step 2 Form Submit
-  const handleStep2Submit = (e: React.FormEvent) => {
+  // Step 2 Form Submit -> Combine Structured Address & Save to Firestore
+  const handleStep2Submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+
+    const activeId =
+      customerId ||
+      (typeof window !== "undefined" ? localStorage.getItem("msme_active_id") : "") ||
+      generateCustomerId(formData.fullName, formData.phone);
+
+    setCustomerId(activeId);
+
+    const formattedAddress = [
+      step2Data.flatHouse.trim(),
+      step2Data.areaStreet.trim(),
+      step2Data.landmark.trim() ? `Landmark: ${step2Data.landmark.trim()}` : "",
+      [step2Data.city.trim(), step2Data.state.trim()].filter(Boolean).join(", "),
+    ]
+      .filter(Boolean)
+      .join(", ");
+
+    try {
+      await setDoc(
+        doc(db, "nominations", activeId),
+        {
+          id: activeId,
+          ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
+          ...(formData.phone ? { contact: formData.phone.trim() } : {}),
+          ...(formData.email ? { email: formData.email.trim() } : {}),
+          status: "completed",
+          brandName: step2Data.businessName.trim(),
+          category: step2Data.category,
+          trophyInscription: step2Data.trophyText.trim(),
+          gstUdyam: step2Data.gstUdyam.trim(),
+          address: formattedAddress,
+          flatHouse: step2Data.flatHouse.trim(),
+          areaStreet: step2Data.areaStreet.trim(),
+          landmark: step2Data.landmark.trim(),
+          city: step2Data.city.trim(),
+          state: step2Data.state.trim(),
+          pincode: step2Data.pincode.trim(),
+          completedAt: new Date().toISOString(),
+          createdAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+
       setPayState("completed");
-    }, 900);
+    } catch (err: any) {
+      alert("Error saving details: " + err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const toggleFaq = (index: number) => {
@@ -263,7 +412,7 @@ export default function Home() {
             border-color: rgba(245, 158, 11, 0.45);
           }
           50% {
-            box-shadow: 0 15px 38px rgba(0,0,0,0.85), 0 0 28px rgba(245, 158, 11, 0.65);
+            box-shadow: 0 15px 38px rgba(0,0,0,0.85), 0 0 28px rgba(251, 191, 36, 0.65);
             border-color: rgba(251, 191, 36, 0.85);
           }
         }
@@ -580,7 +729,7 @@ export default function Home() {
               </h3>
               <p className="text-[10.5px] sm:text-xs text-slate-300 leading-relaxed mb-3 sm:mb-6 font-light">
                 {payState === "form2" 
-                  ? "Aapki ₹499 nomination fee successfully submit ho chuki hai. Kripya dispatch aur trophy printing ki details bharein."
+                  ? "Your ₹499 nomination fee has been successfully received. Please complete your business, trophy inscription, and courier dispatch details below."
                   : "Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to view your eligibility result."}
               </p>
 
@@ -664,7 +813,7 @@ export default function Home() {
                         required
                         pattern="[0-9]{10}"
                         maxLength={10}
-                        title="Kripya 10 ankon ka valid mobile number dalein"
+                        title="Please enter a valid 10-digit mobile number"
                         placeholder="10-digit mobile number"
                         value={formData.phone}
                         onChange={handleInputChange}
@@ -679,7 +828,7 @@ export default function Home() {
                       name="termsAccepted"
                       id="terms"
                       required
-                      title="Kripya terms acknowledge checkbox ko tick karein"
+                      title="Please accept the terms and conditions to proceed"
                       checked={formData.termsAccepted}
                       onChange={handleInputChange}
                       className="mt-0.5 accent-amber-500 cursor-pointer w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
@@ -705,13 +854,15 @@ export default function Home() {
               </>
             )}
 
-            {/* STEP 2 FORM (UNLOCKED AFTER PAYU PAYMENT) */}
+            {/* STEP 2 FORM (AMAZON-STYLE STRUCTURED COURIER ADDRESS) */}
             {payState === "form2" && (
               <>
                 <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5 sm:pb-3 mb-3 bg-emerald-50/60 p-2.5 rounded-lg border">
                   <div>
-                    <span className="text-[8.5px] sm:text-[9.5px] font-bold text-emerald-700 uppercase tracking-widest block">PAYU PAYMENT VERIFIED (₹499)</span>
-                    <h4 className="text-sm sm:text-base font-bold text-slate-900">Step 2: Business & Dispatch Dossier</h4>
+                    <span className="text-[8.5px] sm:text-[9.5px] font-bold text-emerald-700 uppercase tracking-widest block">
+                      PAYU PAYMENT VERIFIED (₹499) • ID: {customerId}
+                    </span>
+                    <h4 className="text-sm sm:text-base font-bold text-slate-900">Step 2: Business & Courier Delivery Address</h4>
                   </div>
                   <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs">
                     ✓
@@ -719,6 +870,7 @@ export default function Home() {
                 </div>
 
                 <form onSubmit={handleStep2Submit} className="space-y-2.5 sm:space-y-3">
+                  {/* Business & Award Details */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                     <div>
                       <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Business / Enterprise Name *</label>
@@ -776,22 +928,83 @@ export default function Home() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Complete Courier Dispatch Address *</label>
-                    <textarea
-                      name="address"
-                      required
-                      rows={2}
-                      placeholder="Street, Landmark, Premises address for doorstep kit delivery"
-                      value={step2Data.address}
-                      onChange={handleStep2Change}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white resize-none"
-                    />
+                  {/* Amazon-Style Autofill Location Banner */}
+                  <div className="bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] sm:text-xs font-semibold text-slate-800">
+                      Save time. Autofill your current location.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAutofillLocation}
+                      disabled={isLocating}
+                      className="px-3 py-1 rounded-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[10.5px] font-bold shadow-2xs transition shrink-0"
+                    >
+                      {isLocating ? "Locating..." : "Autofill"}
+                    </button>
                   </div>
 
+                  {/* Pincode + Flat/House No */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Pincode *</label>
+                      <input
+                        type="text"
+                        name="pincode"
+                        required
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        title="Please enter a valid 6-digit PIN code"
+                        placeholder="6 digits [0-9] PIN code"
+                        value={step2Data.pincode}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 font-mono focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Flat, House no., Building, Company *</label>
+                      <input
+                        type="text"
+                        name="flatHouse"
+                        required
+                        placeholder="Shop/Plot/Office No. & Building"
+                        value={step2Data.flatHouse}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Area/Street + Landmark */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Area, Street, Sector, Village *</label>
+                      <input
+                        type="text"
+                        name="areaStreet"
+                        required
+                        placeholder="Colony, Road, Sector or Village"
+                        value={step2Data.areaStreet}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Landmark</label>
+                      <input
+                        type="text"
+                        name="landmark"
+                        placeholder="E.g. near apollo hospital"
+                        value={step2Data.landmark}
+                        onChange={handleStep2Change}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Town/City + State */}
                   <div className="grid grid-cols-2 gap-2 sm:gap-3">
                     <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">City / District *</label>
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Town/City *</label>
                       <input
                         type="text"
                         name="city"
@@ -803,16 +1016,46 @@ export default function Home() {
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Postal Pincode *</label>
-                      <input
-                        type="text"
-                        name="pincode"
+                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">State *</label>
+                      <select
+                        name="state"
                         required
-                        placeholder="e.g. 201310"
-                        value={step2Data.pincode}
+                        value={step2Data.state}
                         onChange={handleStep2Change}
                         className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
+                      >
+                        <option value="">Choose a state</option>
+                        <option>Andhra Pradesh</option>
+                        <option>Arunachal Pradesh</option>
+                        <option>Assam</option>
+                        <option>Bihar</option>
+                        <option>Chhattisgarh</option>
+                        <option>Delhi</option>
+                        <option>Goa</option>
+                        <option>Gujarat</option>
+                        <option>Haryana</option>
+                        <option>Himachal Pradesh</option>
+                        <option>Jammu and Kashmir</option>
+                        <option>Jharkhand</option>
+                        <option>Karnataka</option>
+                        <option>Kerala</option>
+                        <option>Madhya Pradesh</option>
+                        <option>Maharashtra</option>
+                        <option>Manipur</option>
+                        <option>Meghalaya</option>
+                        <option>Mizoram</option>
+                        <option>Nagaland</option>
+                        <option>Odisha</option>
+                        <option>Punjab</option>
+                        <option>Rajasthan</option>
+                        <option>Sikkim</option>
+                        <option>Tamil Nadu</option>
+                        <option>Telangana</option>
+                        <option>Tripura</option>
+                        <option>Uttar Pradesh</option>
+                        <option>Uttarakhand</option>
+                        <option>West Bengal</option>
+                      </select>
                     </div>
                   </div>
 
@@ -822,7 +1065,7 @@ export default function Home() {
                     className="w-full bg-[#071329] hover:bg-slate-800 text-white font-bold py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 mt-1"
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    {loading ? "Submitting Dossier..." : "Submit Profile & Inscription Details →"}
+                    {loading ? "Submitting Dossier..." : "Save Address & Submit Dossier →"}
                   </button>
                 </form>
               </>
@@ -830,7 +1073,7 @@ export default function Home() {
 
             {/* STEP 3 FINAL CONFIRMATION */}
             {payState === "completed" && (
-              <div className="text-center py-6 space-y-2.5">
+              <div className="text-center py-6 space-y-3">
                 <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
                   <CheckCircle2 className="w-7 h-7" />
                 </div>
@@ -838,10 +1081,19 @@ export default function Home() {
                   Application Dossier Submitted!
                 </h4>
                 <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
-                  Thank you, <strong>{formData.fullName}</strong>. Details for <strong>{step2Data.businessName}</strong> have been recorded under ID <strong>MEA-2026-X89</strong>.
+                  Thank you, <strong>{formData.fullName}</strong>. Details for <strong>{step2Data.businessName}</strong> have been recorded under ID <strong>{customerId}</strong>.
                 </p>
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-[10.5px] text-amber-900 text-left max-w-xs mx-auto">
                   Council jury verification is active. Result will be updated on your phone number ({formData.phone}).
+                </div>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPayState("form2")}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
+                  >
+                    <span>✏️ Edit Address or Trophy Details</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -850,7 +1102,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* VIDEO 00:09 EXACT SCREEN: REDIRECTING TO SECURE PAYU CHECKOUT */}
+      {/* REDIRECTING TO SECURE PAYU CHECKOUT */}
       {payState === "redirecting" && (
         <div className="fixed inset-0 z-50 bg-[#071329] flex flex-col items-center justify-center text-center px-4 animate-fadeIn">
           <div className="w-14 h-14 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin mb-6" />
@@ -863,7 +1115,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* PAYU CHECKOUT GATEWAY SCREEN (COMPACT PHONE & CLEAN DESKTOP VIEW) */}
+      {/* PAYU CHECKOUT GATEWAY SCREEN */}
       {payState === "payu" && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn">
           <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 text-slate-800 my-auto">
@@ -1063,7 +1315,7 @@ export default function Home() {
           </p>
         </div>
 
-        {/* Mobile View: Auto Smooth Right-To-Left Scroll */}
+        {/* Mobile View */}
         <div className="md:hidden relative w-full overflow-hidden">
           <div className="animate-workflow-mobile gap-3 py-1">
             {[...workflowCards, ...workflowCards].map((item, idx) => (
@@ -1093,7 +1345,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Desktop View: 3-Column Grid With Light-Up Glow Effect */}
+        {/* Desktop View */}
         <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {workflowCards.map((item, idx) => (
             <div 
