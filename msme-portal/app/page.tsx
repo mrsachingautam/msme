@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { doc, setDoc } from "firebase/firestore";
+import { doc, setDoc, getDoc, arrayUnion } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { 
   Award, 
@@ -25,13 +25,58 @@ import {
   QrCode
 } from "lucide-react";
 
-// Helper to generate Customer ID from Name (first 2 letters) + Mobile (last 2 digits)
+const AWARD_CATEGORIES = [
+  "Doctor’s Pride Award",
+  "MSME Excellence Award",
+  "Women Excellence Award",
+  "Education Excellence Award",
+  "Startup Excellence Award",
+  "Astrology Icon Award",
+  "40 Under 40 Award",
+  "Professional Awards",
+  "Industry Leaders Awards",
+  "India Rising Star Awards",
+  "India Entrepreneur Awards",
+  "AI & Emerging Technology Awards",
+  "Indian Restaurant Awards",
+  "Content Creator Awards",
+  "Other",
+];
+
 function generateCustomerId(name: string, contact: string): string {
   const cleanName = (name || "XX").replace(/[^a-zA-Z]/g, "").toUpperCase();
   const namePart = (cleanName + "X").slice(0, 2);
   const cleanPhone = (contact || "00").replace(/\D/g, "");
   const phonePart = cleanPhone.slice(-2).padStart(2, "0");
   return `${namePart}${phonePart}`;
+}
+
+function isNominationPaid(data: any): boolean {
+  if (!data) return false;
+  const raw = String(data.status || "").toLowerCase();
+  const amt = Number(data.paidAmount || 0);
+  return (
+    raw === "499_paid" ||
+    raw === "paid" ||
+    raw === "completed" ||
+    raw === "eligible" ||
+    raw === "kit_paid" ||
+    raw === "award_kit_paid" ||
+    data.kitPaid === true ||
+    amt >= 499
+  );
+}
+
+function isKitAlreadyPaid(data: any): boolean {
+  if (!data) return false;
+  const raw = String(data.status || "").toLowerCase();
+  const amt = Number(data.paidAmount || 0);
+  return (
+    raw === "kit_paid" ||
+    raw === "award_kit_paid" ||
+    data.kitPaid === true ||
+    amt >= 3999
+  );
 }
 
 export default function Home() {
@@ -42,26 +87,32 @@ export default function Home() {
     termsAccepted: false,
   });
 
-  // Generated Customer ID (e.g. SA95, PO44)
   const [customerId, setCustomerId] = useState<string>("");
 
-  // Step 2 Form Data (Amazon-style Structured Courier Address + Award Details)
   const [step2Data, setStep2Data] = useState({
     businessName: "",
-    category: "Manufacturing & Engineering",
+    category: "MSME Excellence Award",
+    customCategory: "",
+    designation: "",
+    experience: "2–5 years",
     trophyText: "",
     gstUdyam: "",
+    journeyNotes: "",
+    achievementsNotes: "",
     pincode: "",
     flatHouse: "",
     areaStreet: "",
     landmark: "",
     city: "",
     state: "",
+    declarationAccepted: false,
   });
   const [isLocating, setIsLocating] = useState(false);
 
-  // Flow States: 'form1' | 'redirecting' | 'payu' | 'form2' | 'completed'
-  const [payState, setPayState] = useState<"form1" | "redirecting" | "payu" | "form2" | "completed">("form1");
+  const [payState, setPayState] = useState<"form1" | "redirecting" | "payu" | "form2" | "kit_payment" | "completed">("form1");
+  const [paymentStage, setPaymentStage] = useState<"nomination_499" | "kit_3999">("nomination_499");
+  const [kitCompleted, setKitCompleted] = useState<boolean>(false);
+  const [formSubmittedCardVisible, setFormSubmittedCardVisible] = useState<boolean>(false);
   const [payuTab, setPayuTab] = useState<"upi" | "cards" | "wallets" | "netbanking">("upi");
   const [loading, setLoading] = useState(false);
   const [payuData, setPayuData] = useState<any>(null);
@@ -70,22 +121,46 @@ export default function Home() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timeLeft, setTimeLeft] = useState({ hours: 9, minutes: 24, seconds: 12 });
 
-  // URL check for payment return
+  const activeAmount = paymentStage === "kit_3999" ? 3999 : 499;
+
+  const getActiveId = () =>
+    customerId || generateCustomerId(formData.fullName, formData.phone);
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const urlId = params.get("id");
+      const urlId = (params.get("id") || "").trim().toUpperCase();
       if (urlId) {
         setCustomerId(urlId);
-      } else {
-        const savedId = localStorage.getItem("msme_active_id");
-        if (savedId) setCustomerId(savedId);
       }
 
       if (params.get("payment") === "success") {
-        setPayState("form2");
         const el = document.getElementById("nomination-card");
         if (el) el.scrollIntoView({ behavior: "smooth" });
+
+        if (!urlId) {
+          setPayState("form1");
+          alert("₹499 payment is not verified for this application yet.");
+          return;
+        }
+
+        getDoc(doc(db, "nominations", urlId))
+          .then((snap) => {
+            const snapData = snap.exists() ? snap.data() : null;
+            if (isKitAlreadyPaid(snapData)) {
+              setKitCompleted(true);
+              setPayState("completed");
+            } else if (isNominationPaid(snapData)) {
+              setFormSubmittedCardVisible(false);
+              setPayState("form2");
+            } else {
+              setPayState("form1");
+              alert("₹499 payment has not been completed yet. Please complete payment first.");
+            }
+          })
+          .catch(() => {
+            setPayState("form1");
+          });
       } else if (params.get("payment") === "failed") {
         alert("Payment could not be completed or was cancelled. Please try again.");
       }
@@ -97,7 +172,7 @@ export default function Home() {
       setTimeLeft((prev) => {
         if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
         if (prev.minutes > 0) return { ...prev, minutes: 59, seconds: 59 };
-        if (prev.hours > 0) return { hours: prev.hours - 1, minutes: 59, seconds: 59 };
+        if (prev.hours > 0) return { ...prev, hours: prev.hours - 1, minutes: 59, seconds: 59 };
         return prev;
       });
     }, 1000);
@@ -115,13 +190,13 @@ export default function Home() {
   };
 
   const handleStep2Change = async (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target;
+    const target = e.target as HTMLInputElement;
+    const { name, value, type, checked } = target;
 
     if (name === "pincode") {
       const cleanedPin = value.replace(/\D/g, "").slice(0, 6);
       setStep2Data((prev) => ({ ...prev, pincode: cleanedPin }));
 
-      // Auto-fill City and State when 6 digits are entered
       if (cleanedPin.length === 6) {
         try {
           const res = await fetch(`https://api.postalpincode.in/pincode/${cleanedPin}`);
@@ -142,10 +217,9 @@ export default function Home() {
       return;
     }
 
-    setStep2Data((prev) => ({ ...prev, [name]: value }));
+    setStep2Data((prev) => ({ ...prev, [name]: type === "checkbox" ? checked : value }));
   };
 
-  // Autofill address using current GPS location
   const handleAutofillLocation = () => {
     if (!navigator.geolocation) {
       alert("Geolocation is not supported by your browser.");
@@ -181,18 +255,17 @@ export default function Home() {
     );
   };
 
-  // Step 1 Submit: Save Pending Lead to Firestore + Generate ID + Open PayU
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
     setLoading(true);
+    setPaymentStage("nomination_499");
+    setKitCompleted(false);
+    setFormSubmittedCardVisible(false);
     setPayState("redirecting");
 
     const generatedId = generateCustomerId(formData.fullName, formData.phone);
     setCustomerId(generatedId);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("msme_active_id", generatedId);
-    }
 
     try {
       await setDoc(
@@ -203,7 +276,14 @@ export default function Home() {
           contact: formData.phone.trim(),
           email: formData.email.trim(),
           status: "pending",
+          paidAmount: 0,
           createdAt: new Date().toISOString(),
+          activityLog: arrayUnion({
+            step: "Step 1",
+            title: "Nomination Form Submitted",
+            detail: `${formData.fullName.trim()} • ${formData.phone.trim()} • ${formData.email.trim()}`,
+            timestamp: new Date().toISOString(),
+          }),
         },
         { merge: true }
       );
@@ -211,7 +291,7 @@ export default function Home() {
       const res = await fetch("/api/payu", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...formData, customerId: generatedId }),
+        body: JSON.stringify({ ...formData, customerId: generatedId, amount: 499, stage: "nomination_499" }),
       });
 
       const data = await res.json();
@@ -233,27 +313,132 @@ export default function Home() {
     }
   };
 
-  // PayU Payment Success -> Unlock Step 2
-  const handlePayuPaymentSuccess = () => {
+  const handleStartKitPayment = async () => {
+    if (kitCompleted) {
+      setPayState("completed");
+      return;
+    }
+
+    const activeId = getActiveId();
+    setCustomerId(activeId);
     setLoading(true);
-    setTimeout(() => {
+    setPaymentStage("kit_3999");
+    setPayState("redirecting");
+
+    try {
+      const res = await fetch("/api/payu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...formData,
+          customerId: activeId,
+          amount: 3999,
+          stage: "kit_3999",
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && !data.error) {
+        setPayuData(data);
+      }
       setLoading(false);
-      setPayState("form2");
-      scrollToSection("nomination-card");
-    }, 600);
+      setPayState("payu");
+    } catch {
+      setLoading(false);
+      setPayState("payu");
+    }
   };
 
-  // Step 2 Form Submit -> Combine Structured Address & Save to Firestore
+  const handlePayuPaymentSuccess = async () => {
+    setLoading(true);
+    const activeId = getActiveId();
+    setCustomerId(activeId);
+    const nowIso = new Date().toISOString();
+    const generatedTxn =
+      payuData?.txnid ||
+      (paymentStage === "kit_3999" ? `KIT_${activeId}_${Date.now().toString().slice(-6)}` : `TXN_${activeId}_${Date.now().toString().slice(-6)}`);
+
+    try {
+      if (paymentStage === "kit_3999") {
+        await setDoc(
+          doc(db, "nominations", activeId),
+          {
+            id: activeId,
+            ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
+            ...(formData.phone ? { contact: formData.phone.trim() } : {}),
+            ...(formData.email ? { email: formData.email.trim() } : {}),
+            status: "kit_paid",
+            paidAmount: 4498,
+            kitPaid: true,
+            kitAmount: 3999,
+            kitTxnId: generatedTxn,
+            kitPaidAt: nowIso,
+            activityLog: arrayUnion({
+              step: "Step 4",
+              title: "₹3,999 Award Kit Paid",
+              detail: `Kit Txn ID: ${generatedTxn} • Award Kit Confirmed`,
+              timestamp: nowIso,
+              amount: 3999,
+              txnid: generatedTxn,
+            }),
+          },
+          { merge: true }
+        );
+        setKitCompleted(true);
+        setTimeout(() => {
+          setLoading(false);
+          setPayState("completed");
+          scrollToSection("nomination-card");
+        }, 500);
+      } else {
+        await setDoc(
+          doc(db, "nominations", activeId),
+          {
+            id: activeId,
+            ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
+            ...(formData.phone ? { contact: formData.phone.trim() } : {}),
+            ...(formData.email ? { email: formData.email.trim() } : {}),
+            status: "499_paid",
+            paidAmount: 499,
+            txnid: generatedTxn,
+            paidAt: nowIso,
+            activityLog: arrayUnion({
+              step: "Step 2",
+              title: "₹499 Nomination Fee Paid",
+              detail: `Txn ID: ${generatedTxn} • PayU Checkout Verified`,
+              timestamp: nowIso,
+              amount: 499,
+              txnid: generatedTxn,
+            }),
+          },
+          { merge: true }
+        );
+        setFormSubmittedCardVisible(false);
+        setTimeout(() => {
+          setLoading(false);
+          setPayState("form2");
+          scrollToSection("nomination-card");
+        }, 500);
+      }
+    } catch (err: any) {
+      alert("Payment status update error: " + err.message);
+      setLoading(false);
+      setPayState(paymentStage === "kit_3999" ? "completed" : "form2");
+    }
+  };
+
   const handleStep2Submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
 
-    const activeId =
-      customerId ||
-      (typeof window !== "undefined" ? localStorage.getItem("msme_active_id") : "") ||
-      generateCustomerId(formData.fullName, formData.phone);
-
+    const activeId = getActiveId();
     setCustomerId(activeId);
+    const nowIso = new Date().toISOString();
+
+    const finalCategory =
+      step2Data.category === "Other"
+        ? step2Data.customCategory.trim() || "Other"
+        : step2Data.category;
 
     const formattedAddress = [
       step2Data.flatHouse.trim(),
@@ -265,32 +450,67 @@ export default function Home() {
       .join(", ");
 
     try {
-      await setDoc(
-        doc(db, "nominations", activeId),
-        {
-          id: activeId,
-          ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
-          ...(formData.phone ? { contact: formData.phone.trim() } : {}),
-          ...(formData.email ? { email: formData.email.trim() } : {}),
-          status: "completed",
-          brandName: step2Data.businessName.trim(),
-          category: step2Data.category,
-          trophyInscription: step2Data.trophyText.trim(),
-          gstUdyam: step2Data.gstUdyam.trim(),
-          address: formattedAddress,
-          flatHouse: step2Data.flatHouse.trim(),
-          areaStreet: step2Data.areaStreet.trim(),
-          landmark: step2Data.landmark.trim(),
-          city: step2Data.city.trim(),
-          state: step2Data.state.trim(),
-          pincode: step2Data.pincode.trim(),
-          completedAt: new Date().toISOString(),
-          createdAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+      let alreadyKitPaid = kitCompleted;
+      if (!alreadyKitPaid && activeId) {
+        try {
+          const snap = await getDoc(doc(db, "nominations", activeId));
+          if (snap.exists() && isKitAlreadyPaid(snap.data())) {
+            alreadyKitPaid = true;
+            setKitCompleted(true);
+          }
+        } catch {}
+      }
 
-      setPayState("completed");
+      const payload: Record<string, any> = {
+        id: activeId,
+        ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
+        ...(formData.phone ? { contact: formData.phone.trim() } : {}),
+        ...(formData.email ? { email: formData.email.trim() } : {}),
+        brandName: step2Data.businessName.trim(),
+        category: finalCategory,
+        categoryOption: step2Data.category,
+        customCategory: step2Data.customCategory.trim(),
+        designation: step2Data.designation.trim(),
+        experience: step2Data.experience,
+        trophyInscription: step2Data.trophyText.trim(),
+        gstUdyam: step2Data.gstUdyam.trim(),
+        journeyNotes: step2Data.journeyNotes.trim(),
+        achievementsNotes: step2Data.achievementsNotes.trim(),
+        address: formattedAddress,
+        flatHouse: step2Data.flatHouse.trim(),
+        areaStreet: step2Data.areaStreet.trim(),
+        landmark: step2Data.landmark.trim(),
+        city: step2Data.city.trim(),
+        state: step2Data.state.trim(),
+        pincode: step2Data.pincode.trim(),
+        declarationAccepted: step2Data.declarationAccepted,
+        completedAt: nowIso,
+        createdAt: nowIso,
+        activityLog: arrayUnion({
+          step: alreadyKitPaid ? "Step 3 (Updated)" : "Step 3",
+          title: alreadyKitPaid
+            ? "Address & Trophy Details Updated (Kit Already Paid)"
+            : "Business & Assessment Profile Submitted",
+          detail: `${step2Data.businessName.trim()} • ${finalCategory} • Trophy: ${step2Data.trophyText.trim()}`,
+          timestamp: nowIso,
+        }),
+      };
+
+      if (!alreadyKitPaid) {
+        payload.status = "completed";
+        payload.paidAmount = 499;
+      }
+
+      await setDoc(doc(db, "nominations", activeId), payload, { merge: true });
+
+      setFormSubmittedCardVisible(true);
+
+      if (alreadyKitPaid) {
+        setPayState("completed");
+      } else {
+        setPayState("kit_payment");
+      }
+      scrollToSection("nomination-card");
     } catch (err: any) {
       alert("Error saving details: " + err.message);
     } finally {
@@ -310,27 +530,27 @@ export default function Home() {
 
   const carouselPosters = [
     {
-      img: "https://images.unsplash.com/photo-1578269174936-2709b6aeb913?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Recognising-2026.png",
       title: "Recognising India's Business Heroes",
       badge: "Ceremony Presentation"
     },
     {
-      img: "https://images.unsplash.com/photo-1567427017947-545c5f8d16ad?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/India's-2026.png",
       title: "India's MSMEs Deserve Recognition",
       badge: "Gold Trophy Plaque"
     },
     {
-      img: "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Celebrate-2026.png",
       title: "Celebrate Your Enterprise Journey",
       badge: "National Stage"
     },
     {
-      img: "https://images.unsplash.com/photo-1606326608606-aa0b62935f2b?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Your Business-2026.png",
       title: "Your Business Deserves Recognition",
       badge: "Framed Memento"
     },
     {
-      img: "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Excellence-2026.pngs",
       title: "Excellence in Enterprise & Innovation",
       badge: "Verified Dispatch"
     }
@@ -339,52 +559,56 @@ export default function Home() {
   const workflowCards = [
     {
       num: "01",
-      img: "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Nomination.png",
       title: "Nomination Review Desk",
       badge: "Document Verification",
       desc: "Business details and preliminary records are systematically indexed for council verification."
     },
     {
       num: "02",
-      img: "https://images.unsplash.com/photo-1578269174936-2709b6aeb913?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Profile Review-2026.png",
       title: "Profile Review Workflow",
       badge: "Jury Assessment",
       desc: "Submitted operational metrics are organized for final panel eligibility scoring."
     },
     {
       num: "03",
-      img: "https://images.unsplash.com/photo-1549465220-1a8b9238cd48?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Award Kit Preparation-2026.png",
       title: "Award Kit Preparation",
       badge: "Cushioned Packing",
       desc: "Confirmed award kits move to certificate authentication, custom packaging, and dispatch."
     },
     {
       num: "04",
-      img: "https://images.unsplash.com/photo-1567427017947-545c5f8d16ad?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Recognition Kit-2026.png",
       title: "Recognition Kit Preview",
       badge: "Gold Trophy & Plaque",
       desc: "A premium ensemble of bespoke gold trophy, framed certificate, medal, and digital assets."
     },
     {
       num: "05",
-      img: "https://images.unsplash.com/photo-1606326608606-aa0b62935f2b?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Recognition Showcase.png",
       title: "Recognition Showcase",
       badge: "Office Display",
       desc: "Distinguished awards crafted for office display, brand credibility, and client trust."
     },
     {
       num: "06",
-      img: "https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=85",
+      img: "/Photo/Celebrating Enterprise.png",
       title: "Celebrating Enterprise Achievement",
       badge: "National Felicitation",
       desc: "An enduring physical milestone honoring founders, business leadership, and growing teams."
     }
   ];
 
+  const activeStep2CategoryLabel =
+    step2Data.category === "Other"
+      ? step2Data.customCategory.trim() || "Other"
+      : step2Data.category;
+
   return (
     <div className="min-h-screen bg-[#fafaf9] text-slate-800 font-sans selection:bg-amber-400 selection:text-slate-900 overflow-x-hidden">
       
-      {/* GLOW & AMBIENT LIGHT STYLES */}
       <style jsx global>{`
         .glow-card {
           position: relative;
@@ -619,11 +843,10 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Right Column with Illuminated ₹499 Card */}
           <div className="lg:col-span-5 relative flex items-center justify-center min-h-[300px] sm:min-h-[480px] mt-2 lg:mt-0">
             <div className="absolute right-2 top-0 w-52 sm:w-72 h-56 sm:h-[410px] rounded-xl sm:rounded-2xl overflow-hidden border border-slate-700 shadow-2xl rotate-6 opacity-60 pointer-events-none bg-slate-900">
               <img 
-                src="https://images.unsplash.com/photo-1578269174936-2709b6aeb913?auto=format&fit=crop&w=800&q=85" 
+                src="/Photo/AUTHENTIC-3.png" 
                 alt="Ceremony setup" 
                 className="w-full h-full object-cover brightness-75"
               />
@@ -631,7 +854,7 @@ export default function Home() {
 
             <div className="relative w-56 sm:w-80 h-64 sm:h-[440px] rounded-xl sm:rounded-2xl overflow-hidden border-2 sm:border-4 border-amber-500/30 shadow-[0_20px_50px_rgba(0,0,0,0.9)] -rotate-3 group bg-slate-900 transition-all duration-300 hover:scale-105">
               <img 
-                src="https://images.unsplash.com/photo-1567427017947-545c5f8d16ad?auto=format&fit=crop&w=800&q=85" 
+                src="/Photo/AUTHENTIC-2.png" 
                 alt="MSME Excellence Awards" 
                 className="w-full h-full object-cover brightness-95"
               />
@@ -641,7 +864,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* ₹499 Transparent Card with Active Glow & Hover Illumination */}
             <div className="hero-glow-card absolute z-20 w-48 sm:w-72 bg-slate-900/85 backdrop-blur-xl border border-amber-400/50 p-3 sm:p-6 rounded-xl sm:rounded-2xl shadow-2xl text-center right-0 sm:right-4 bottom-0 sm:bottom-2 cursor-pointer">
               <div className="text-[8.5px] sm:text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
                 NOMINATION FEE
@@ -671,7 +893,7 @@ export default function Home() {
             { n: "01", t: "Easy payment" },
             { n: "02", t: "Complete profile" },
             { n: "03", t: "Eligibility status" },
-            { n: "04", t: "Confirm kit (Optional)" }
+            { n: "04", t: "Pay ₹3,999 kit" }
           ].map((item, idx) => (
             <div key={idx} className="text-[10px] sm:text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 p-0.5 hover:text-amber-600 transition-colors cursor-pointer">
               <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-amber-500/20 text-amber-800 flex items-center justify-center font-bold text-[9px] sm:text-[10px] shrink-0">
@@ -712,60 +934,69 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 6. TWO-TONE SPLIT NOMINATION FORM CARD (PAYU CONNECTED) */}
+      {/* 6. TWO-TONE SPLIT NOMINATION FORM CARD */}
       <section id="nomination-card" className="py-5 sm:py-8 px-3 sm:px-4 max-w-5xl mx-auto">
         <div className="glow-card bg-white rounded-xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden grid grid-cols-1 md:grid-cols-12">
           
-          {/* Left Dark Column */}
           <div className="md:col-span-5 bg-[#071329] p-4 sm:p-8 text-white flex flex-col justify-between">
             <div>
               <span className="text-[9px] sm:text-[11px] uppercase tracking-widest text-amber-400 font-bold block mb-1">
-                {payState === "form2" ? "STEP 2 UNLOCKED" : "START YOUR NOMINATION"}
+                {payState === "form2"
+                  ? "STEP 2 UNLOCKED"
+                  : payState === "kit_payment"
+                  ? "STEP 4 • AWARD KIT CHECKOUT"
+                  : "START YOUR NOMINATION"}
               </span>
               <h3 className="text-base sm:text-2xl font-serif font-bold text-white mb-1.5 sm:mb-3">
                 {payState === "form2" 
                   ? "₹499 Paid! Enter Business & Trophy Details."
+                  : payState === "kit_payment"
+                  ? "Complete ₹3,999 Award Kit Payment."
                   : "Your recognition starts with one simple step."}
               </h3>
               <p className="text-[10.5px] sm:text-xs text-slate-300 leading-relaxed mb-3 sm:mb-6 font-light">
                 {payState === "form2" 
-                  ? "Your ₹499 nomination fee has been successfully received. Please complete your business, trophy inscription, and courier dispatch details below."
-                  : "Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to view your eligibility result."}
+                  ? "Your ₹499 nomination fee has been successfully received. Please complete your award category, business profile, trophy inscription, courier dispatch address, and declaration below."
+                  : payState === "kit_payment"
+                  ? "Your nomination dossier has been saved. Proceed to Step 4 to complete the ₹3,999 Award Kit & Recognition Package payment via PayU."
+                  : "Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to proceed."}
               </p>
 
               <div className="space-y-1.5 sm:space-y-3 text-[10px] sm:text-xs text-slate-200">
-                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-emerald-400 font-semibold" : ""}`}>
-                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "form2" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
-                    {payState === "form2" ? "✓" : "1"}
+                <div className={`flex items-center gap-2 ${payState === "form2" || payState === "kit_payment" || payState === "completed" ? "text-emerald-400 font-semibold" : ""}`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "form2" || payState === "kit_payment" || payState === "completed" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
+                    {payState === "form2" || payState === "kit_payment" || payState === "completed" ? "✓" : "1"}
                   </span>
                   <span>Enter name, email and mobile</span>
                 </div>
-                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-emerald-400 font-semibold" : ""}`}>
-                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "form2" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
-                    {payState === "form2" ? "✓" : "2"}
+                <div className={`flex items-center gap-2 ${payState === "form2" || payState === "kit_payment" || payState === "completed" ? "text-emerald-400 font-semibold" : ""}`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "form2" || payState === "kit_payment" || payState === "completed" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
+                    {payState === "form2" || payState === "kit_payment" || payState === "completed" ? "✓" : "2"}
                   </span>
                   <span>Pay ₹499 securely through PayU</span>
                 </div>
-                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-amber-300 font-bold" : "text-slate-400"}`}>
-                  <span className="w-4 h-4 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-[8.5px]">3</span>
+                <div className={`flex items-center gap-2 ${payState === "form2" ? "text-amber-300 font-bold" : payState === "kit_payment" || payState === "completed" ? "text-emerald-400 font-semibold" : "text-slate-400"}`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "kit_payment" || payState === "completed" ? "bg-emerald-500 text-white" : "bg-amber-500 text-slate-950"}`}>
+                    {payState === "kit_payment" || payState === "completed" ? "✓" : "3"}
+                  </span>
                   <span>Complete business details {payState === "form2" ? "(Active)" : ""}</span>
                 </div>
-                <div className="flex items-center gap-2 text-slate-400">
-                  <span className="w-4 h-4 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center font-bold text-[8.5px]">4</span>
-                  <span>View eligibility result</span>
+                <div className={`flex items-center gap-2 ${payState === "kit_payment" ? "text-amber-300 font-bold" : payState === "completed" || kitCompleted ? "text-emerald-400 font-semibold" : "text-slate-400"}`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${payState === "completed" || kitCompleted ? "bg-emerald-500 text-white" : payState === "kit_payment" ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400"}`}>
+                    {payState === "completed" || kitCompleted ? "✓" : "4"}
+                  </span>
+                  <span>Pay ₹3,999 Award Kit {payState === "kit_payment" ? "(Active)" : ""}</span>
                 </div>
               </div>
             </div>
 
             <div className="mt-4 sm:mt-8 pt-3 sm:pt-6 border-t border-slate-800 text-[9px] sm:text-[11px] text-amber-200/90 font-light leading-relaxed">
-              Transparent Pricing: The optional Award Kit & Recognition Package is ₹3,999, payable only after eligibility confirmation.
+              Transparent Pricing: Step 1 nomination fee is ₹499, and Step 4 Award Kit & Recognition Package is ₹3,999.
             </div>
           </div>
 
-          {/* Right White Form Column */}
           <div className="md:col-span-7 p-4 sm:p-8 bg-white">
             
-            {/* STEP 1 FORM */}
             {(payState === "form1" || payState === "redirecting" || payState === "payu") && (
               <>
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 sm:pb-4 mb-3 sm:mb-6">
@@ -834,7 +1065,7 @@ export default function Home() {
                       className="mt-0.5 accent-amber-500 cursor-pointer w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
                     />
                     <label htmlFor="terms" className="text-[9px] sm:text-[11px] text-slate-500 leading-snug cursor-pointer select-none">
-                      I understand that the ₹499 fee covers application submission and initial profile review. The optional Award Kit & Recognition Package is billed separately at ₹3,999 only upon confirmed eligibility.
+                      I understand that the ₹499 fee covers application submission and initial profile review. The Award Kit & Recognition Package is ₹3,999 in Step 4.
                     </label>
                   </div>
 
@@ -854,7 +1085,6 @@ export default function Home() {
               </>
             )}
 
-            {/* STEP 2 FORM (AMAZON-STYLE STRUCTURED COURIER ADDRESS) */}
             {payState === "form2" && (
               <>
                 <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5 sm:pb-3 mb-3 bg-emerald-50/60 p-2.5 rounded-lg border">
@@ -862,201 +1092,317 @@ export default function Home() {
                     <span className="text-[8.5px] sm:text-[9.5px] font-bold text-emerald-700 uppercase tracking-widest block">
                       PAYU PAYMENT VERIFIED (₹499) • ID: {customerId}
                     </span>
-                    <h4 className="text-sm sm:text-base font-bold text-slate-900">Step 2: Business & Courier Delivery Address</h4>
+                    <h4 className="text-sm sm:text-base font-bold text-slate-900">Step 2: Eligibility Assessment, Profile & Courier Address</h4>
                   </div>
                   <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-xs">
                     ✓
                   </div>
                 </div>
 
+                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-2.5 sm:p-3 mb-2.5 sm:mb-3 text-[10px] sm:text-[11px] text-slate-700 leading-relaxed space-y-1">
+                  <div className="font-bold text-slate-900 uppercase tracking-wider text-[9px]">
+                    Award Eligibility & Recognition Assessment (₹499 Registration Confirmed)
+                  </div>
+                  <p>
+                    Thank you for completing your ₹499 nomination registration. This assessment helps the review team examine your professional journey, achievements, and eligibility.
+                  </p>
+                  <p className="text-slate-600">
+                    {kitCompleted
+                      ? "Your ₹3,999 Award Kit payment is already confirmed. Saving updates below will keep your confirmation intact without asking for payment again."
+                      : "After saving your dossier below, you will proceed directly to Step 4 to pay ₹3,999 for the Award Kit & Recognition Package."}
+                  </p>
+                </div>
+
                 <form onSubmit={handleStep2Submit} className="space-y-2.5 sm:space-y-3">
-                  {/* Business & Award Details */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Business / Enterprise Name *</label>
-                      <input
-                        type="text"
-                        name="businessName"
-                        required
-                        placeholder="Company legal/brand name"
-                        value={step2Data.businessName}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
+                  <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
+                      1. Nomination Verification & Award Programme
                     </div>
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Award Nomination Category *</label>
-                      <select
-                        name="category"
-                        value={step2Data.category}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Award Programme / Category *</label>
+                        <select
+                          name="category"
+                          value={step2Data.category}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        >
+                          {AWARD_CATEGORIES.map((award) => (
+                            <option key={award} value={award}>
+                              {award}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Name on Trophy / Certificate *</label>
+                        <input
+                          type="text"
+                          name="trophyText"
+                          required
+                          placeholder="Exact name for certificate & trophy"
+                          value={step2Data.trophyText}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    {step2Data.category === "Other" && (
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Specify Other Award / Category *</label>
+                        <input
+                          type="text"
+                          name="customCategory"
+                          required
+                          placeholder="Enter your custom award or category name"
+                          value={step2Data.customCategory}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-amber-400 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
+                      2. Professional Profile & Eligibility
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Organisation / Business Name *</label>
+                        <input
+                          type="text"
+                          name="businessName"
+                          required
+                          placeholder="Company/business name or Independent"
+                          value={step2Data.businessName}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Current Profession / Designation *</label>
+                        <input
+                          type="text"
+                          name="designation"
+                          required
+                          placeholder="e.g. Founder, MD, Doctor, Consultant"
+                          value={step2Data.designation}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Relevant Professional Experience</label>
+                        <select
+                          name="experience"
+                          value={step2Data.experience}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        >
+                          <option>Less than 2 years</option>
+                          <option>2–5 years</option>
+                          <option>6–10 years</option>
+                          <option>11–20 years</option>
+                          <option>More than 20 years</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Registration / Udyam / GST (Optional)</label>
+                        <input
+                          type="text"
+                          name="gstUdyam"
+                          placeholder="e.g. UDYAM-UP-00-XXXX or Not Applicable"
+                          value={step2Data.gstUdyam}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Professional Journey (60–80 words summary)</label>
+                        <input
+                          type="text"
+                          name="journeyNotes"
+                          placeholder="Work, area of expertise & responsibilities"
+                          value={step2Data.journeyNotes}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Two Significant Achievements (Max 120 words)</label>
+                        <input
+                          type="text"
+                          name="achievementsNotes"
+                          placeholder="Awards, projects, growth or milestones"
+                          value={step2Data.achievementsNotes}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
+                      3. Courier Delivery Address
+                    </div>
+
+                    <div className="bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[10px] sm:text-xs font-semibold text-slate-800">
+                        Save time. Autofill your current location.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAutofillLocation}
+                        disabled={isLocating}
+                        className="px-3 py-1 rounded-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[10.5px] font-bold shadow-2xs transition shrink-0"
                       >
-                        <option>Manufacturing & Engineering</option>
-                        <option>IT & Digital Services</option>
-                        <option>Retail & Consumer Products</option>
-                        <option>Healthcare & Pharma</option>
-                        <option>Logistics & Supply Chain</option>
-                        <option>Emerging Startup of 2026</option>
-                      </select>
+                        {isLocating ? "Locating..." : "Autofill"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Pincode *</label>
+                        <input
+                          type="text"
+                          name="pincode"
+                          required
+                          pattern="[0-9]{6}"
+                          maxLength={6}
+                          title="Please enter a valid 6-digit PIN code"
+                          placeholder="6 digits [0-9] PIN code"
+                          value={step2Data.pincode}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 font-mono focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Flat, House no., Building, Company *</label>
+                        <input
+                          type="text"
+                          name="flatHouse"
+                          required
+                          placeholder="Shop/Plot/Office No. & Building"
+                          value={step2Data.flatHouse}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Area, Street, Sector, Village *</label>
+                        <input
+                          type="text"
+                          name="areaStreet"
+                          required
+                          placeholder="Colony, Road, Sector or Village"
+                          value={step2Data.areaStreet}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Landmark</label>
+                        <input
+                          type="text"
+                          name="landmark"
+                          placeholder="E.g. near apollo hospital"
+                          value={step2Data.landmark}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Town/City *</label>
+                        <input
+                          type="text"
+                          name="city"
+                          required
+                          placeholder="e.g. Greater Noida"
+                          value={step2Data.city}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">State *</label>
+                        <select
+                          name="state"
+                          required
+                          value={step2Data.state}
+                          onChange={handleStep2Change}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                        >
+                          <option value="">Choose a state</option>
+                          <option>Andhra Pradesh</option>
+                          <option>Arunachal Pradesh</option>
+                          <option>Assam</option>
+                          <option>Bihar</option>
+                          <option>Chhattisgarh</option>
+                          <option>Delhi</option>
+                          <option>Goa</option>
+                          <option>Gujarat</option>
+                          <option>Haryana</option>
+                          <option>Himachal Pradesh</option>
+                          <option>Jammu and Kashmir</option>
+                          <option>Jharkhand</option>
+                          <option>Karnataka</option>
+                          <option>Kerala</option>
+                          <option>Madhya Pradesh</option>
+                          <option>Maharashtra</option>
+                          <option>Manipur</option>
+                          <option>Meghalaya</option>
+                          <option>Mizoram</option>
+                          <option>Nagaland</option>
+                          <option>Odisha</option>
+                          <option>Punjab</option>
+                          <option>Rajasthan</option>
+                          <option>Sikkim</option>
+                          <option>Tamil Nadu</option>
+                          <option>Telangana</option>
+                          <option>Tripura</option>
+                          <option>Uttar Pradesh</option>
+                          <option>Uttarakhand</option>
+                          <option>West Bengal</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Name to Print on Trophy/Certificate *</label>
+                  <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
+                      4. Applicant Declaration
+                    </div>
+                    <p className="text-[9.5px] sm:text-[10.5px] text-slate-600 leading-relaxed">
+                      I confirm that the information provided is accurate and may be verified. I understand that ₹499 registration does not guarantee selection, Award Kit details are shared separately only if selected, and I authorize contact via phone, WhatsApp, or email regarding this application.
+                    </p>
+                    <label className="flex items-start gap-2 cursor-pointer select-none pt-0.5">
                       <input
-                        type="text"
-                        name="trophyText"
+                        type="checkbox"
+                        name="declarationAccepted"
                         required
-                        placeholder="e.g. Founder/Enterprise Name"
-                        value={step2Data.trophyText}
+                        checked={step2Data.declarationAccepted}
                         onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                        className="mt-0.5 accent-amber-500 w-3.5 h-3.5 shrink-0"
                       />
-                    </div>
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">GSTIN / Udyam No. (Optional)</label>
-                      <input
-                        type="text"
-                        name="gstUdyam"
-                        placeholder="e.g. UDYAM-UP-00-XXXX"
-                        value={step2Data.gstUdyam}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Amazon-Style Autofill Location Banner */}
-                  <div className="bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                    <span className="text-[10px] sm:text-xs font-semibold text-slate-800">
-                      Save time. Autofill your current location.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleAutofillLocation}
-                      disabled={isLocating}
-                      className="px-3 py-1 rounded-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[10.5px] font-bold shadow-2xs transition shrink-0"
-                    >
-                      {isLocating ? "Locating..." : "Autofill"}
-                    </button>
-                  </div>
-
-                  {/* Pincode + Flat/House No */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Pincode *</label>
-                      <input
-                        type="text"
-                        name="pincode"
-                        required
-                        pattern="[0-9]{6}"
-                        maxLength={6}
-                        title="Please enter a valid 6-digit PIN code"
-                        placeholder="6 digits [0-9] PIN code"
-                        value={step2Data.pincode}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 font-mono focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Flat, House no., Building, Company *</label>
-                      <input
-                        type="text"
-                        name="flatHouse"
-                        required
-                        placeholder="Shop/Plot/Office No. & Building"
-                        value={step2Data.flatHouse}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Area/Street + Landmark */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Area, Street, Sector, Village *</label>
-                      <input
-                        type="text"
-                        name="areaStreet"
-                        required
-                        placeholder="Colony, Road, Sector or Village"
-                        value={step2Data.areaStreet}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Landmark</label>
-                      <input
-                        type="text"
-                        name="landmark"
-                        placeholder="E.g. near apollo hospital"
-                        value={step2Data.landmark}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Town/City + State */}
-                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Town/City *</label>
-                      <input
-                        type="text"
-                        name="city"
-                        required
-                        placeholder="e.g. Greater Noida"
-                        value={step2Data.city}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">State *</label>
-                      <select
-                        name="state"
-                        required
-                        value={step2Data.state}
-                        onChange={handleStep2Change}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
-                      >
-                        <option value="">Choose a state</option>
-                        <option>Andhra Pradesh</option>
-                        <option>Arunachal Pradesh</option>
-                        <option>Assam</option>
-                        <option>Bihar</option>
-                        <option>Chhattisgarh</option>
-                        <option>Delhi</option>
-                        <option>Goa</option>
-                        <option>Gujarat</option>
-                        <option>Haryana</option>
-                        <option>Himachal Pradesh</option>
-                        <option>Jammu and Kashmir</option>
-                        <option>Jharkhand</option>
-                        <option>Karnataka</option>
-                        <option>Kerala</option>
-                        <option>Madhya Pradesh</option>
-                        <option>Maharashtra</option>
-                        <option>Manipur</option>
-                        <option>Meghalaya</option>
-                        <option>Mizoram</option>
-                        <option>Nagaland</option>
-                        <option>Odisha</option>
-                        <option>Punjab</option>
-                        <option>Rajasthan</option>
-                        <option>Sikkim</option>
-                        <option>Tamil Nadu</option>
-                        <option>Telangana</option>
-                        <option>Tripura</option>
-                        <option>Uttar Pradesh</option>
-                        <option>Uttarakhand</option>
-                        <option>West Bengal</option>
-                      </select>
-                    </div>
+                      <span className="text-[10px] sm:text-xs font-semibold text-slate-800">
+                        I agree to the Applicant Declaration & Submission Confirmation terms. *
+                      </span>
+                    </label>
                   </div>
 
                   <button
@@ -1065,26 +1411,166 @@ export default function Home() {
                     className="w-full bg-[#071329] hover:bg-slate-800 text-white font-bold py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-95 mt-1"
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    {loading ? "Submitting Dossier..." : "Save Address & Submit Dossier →"}
+                    {loading
+                      ? "Saving Dossier..."
+                      : kitCompleted
+                      ? "Save Updated Details →"
+                      : "Save & Proceed to ₹3,999 Kit Payment →"}
                   </button>
                 </form>
               </>
             )}
 
-            {/* STEP 3 FINAL CONFIRMATION */}
+            {payState === "kit_payment" && (
+              <div className="space-y-4">
+                {formSubmittedCardVisible && (
+                  <div className="bg-gradient-to-b from-[#0b2545] to-[#071329] text-white rounded-2xl p-4 sm:p-6 border border-blue-400/25 shadow-lg space-y-4">
+                    <div className="text-center space-y-2">
+                      <div className="w-11 h-11 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 flex items-center justify-center mx-auto text-lg font-black">
+                        ✓
+                      </div>
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                        NOMINATION ID: {customerId || "ACTIVE"} • ₹499 RECEIVED
+                      </div>
+                      <h4 className="text-lg sm:text-2xl font-serif font-bold text-white leading-snug">
+                        Great news! Your ₹499 entry is confirmed.
+                      </h4>
+                      <p className="text-[11px] sm:text-xs text-blue-100/85 max-w-lg mx-auto leading-relaxed font-light">
+                        We have registered your initial application for MSME Excellence Awards 2026. Complete your business &amp; dispatch form below, or continue to the optional ₹3,999 Award Kit when ready.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      <div className="bg-white/5 border border-white/15 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-medium text-blue-50">Custom Engraved Trophy</span>
+                      </div>
+                      <div className="bg-white/5 border border-white/15 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <ScrollText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-medium text-blue-50">Verified Honour Certificate</span>
+                      </div>
+                      <div className="bg-white/5 border border-white/15 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <BadgeCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-medium text-blue-50">Digital Crest &amp; Badge</span>
+                      </div>
+                      <div className="bg-white/5 border border-white/15 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <Globe className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-medium text-blue-50">Directory Profile Listing</span>
+                      </div>
+                      <div className="bg-white/5 border border-white/15 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <Truck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-medium text-blue-50">Safe Box &amp; Courier Dispatch</span>
+                      </div>
+                      <div className="bg-white/5 border border-white/15 rounded-xl px-3 py-2 flex items-center gap-2">
+                        <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="font-medium text-blue-50">Social Share Graphics</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#fff8e7] text-slate-900 rounded-xl p-3 text-[10.5px] sm:text-xs leading-relaxed border border-amber-300">
+                      <strong>Note on Fees:</strong> Your ₹499 payment covers initial nomination &amp; profile intake. The full Award Kit &amp; dispatch bundle is an optional ₹3,999 add-on after profile details are submitted.
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleStartKitPayment}
+                      disabled={loading}
+                      className="w-full bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-extrabold py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm shadow-md transition active:scale-[0.99]"
+                    >
+                      {loading ? "Opening PayU..." : "Continue to ₹3,999 Award Kit Checkout →"}
+                    </button>
+
+                    <p className="text-[9.5px] text-center text-blue-200/70">
+                      Independent business recognition platform. Not affiliated with any government ministry or scheme.
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between border-b border-amber-200 pb-3 bg-amber-50/70 p-3 rounded-xl">
+                  <div>
+                    <span className="text-[9px] font-bold text-amber-700 uppercase tracking-widest block">
+                      STEP 4 • AWARD KIT & RECOGNITION PACKAGE • ID: {customerId}
+                    </span>
+                    <h4 className="text-base sm:text-xl font-bold text-slate-900">
+                      Pay ₹3,999 for Complete Award Kit
+                    </h4>
+                  </div>
+                  <div className="text-xl sm:text-2xl font-black text-slate-900">
+                    ₹3,999
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Nominee Name:</span>
+                    <span className="font-bold text-slate-900">{formData.fullName || "Applicant"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Organisation / Business:</span>
+                    <span className="font-bold text-slate-900">{step2Data.businessName || "—"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Award Programme:</span>
+                    <span className="font-semibold text-amber-700">{activeStep2CategoryLabel}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Trophy / Certificate Name:</span>
+                    <span className="font-semibold text-slate-800">{step2Data.trophyText || "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500 shrink-0">Delivery Address:</span>
+                    <span className="font-medium text-slate-800 text-right">
+                      {[step2Data.flatHouse, step2Data.areaStreet, step2Data.city, step2Data.state, step2Data.pincode].filter(Boolean).join(", ") || "—"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-[#071329] text-white rounded-xl p-3.5 text-[11px] space-y-1.5">
+                  <div className="font-bold text-amber-400 uppercase tracking-wider text-[9.5px]">
+                    Included in ₹3,999 Recognition Kit
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-slate-200">
+                    <div>• Custom Trophy / Memento Plaque</div>
+                    <div>• Official Gold-Foil Certificate</div>
+                    <div>• Digital Winner Badge & Listing</div>
+                    <div>• Insured Courier Dispatch</div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPayState("form2")}
+                    className="sm:w-auto px-4 py-2.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
+                  >
+                    ← Edit Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartKitPayment}
+                    disabled={loading}
+                    className="flex-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-95"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    {loading ? "Opening PayU..." : "Pay ₹3,999 via PayU →"}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {payState === "completed" && (
               <div className="text-center py-6 space-y-3">
                 <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
                   <CheckCircle2 className="w-7 h-7" />
                 </div>
                 <h4 className="text-base sm:text-xl font-bold font-serif text-slate-900">
-                  Application Dossier Submitted!
+                  ₹3,999 Award Kit Payment Confirmed!
                 </h4>
                 <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
-                  Thank you, <strong>{formData.fullName}</strong>. Details for <strong>{step2Data.businessName}</strong> have been recorded under ID <strong>{customerId}</strong>.
+                  Thank you, <strong>{formData.fullName}</strong>. Your Award Kit order for <strong>{step2Data.businessName}</strong> ({activeStep2CategoryLabel}) is confirmed under ID <strong>{customerId}</strong>.
                 </p>
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-[10.5px] text-amber-900 text-left max-w-xs mx-auto">
-                  Council jury verification is active. Result will be updated on your phone number ({formData.phone}).
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-[10.5px] text-emerald-900 text-left max-w-xs mx-auto">
+                  Trophy & certificate preparation is queued for dispatch to your address ({step2Data.pincode}). Updates will be sent to {formData.phone}.
                 </div>
                 <div className="pt-1">
                   <button
@@ -1102,12 +1588,11 @@ export default function Home() {
         </div>
       </section>
 
-      {/* REDIRECTING TO SECURE PAYU CHECKOUT */}
       {payState === "redirecting" && (
         <div className="fixed inset-0 z-50 bg-[#071329] flex flex-col items-center justify-center text-center px-4 animate-fadeIn">
           <div className="w-14 h-14 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin mb-6" />
           <h3 className="text-xl sm:text-2xl font-serif font-bold text-white mb-2">
-            Redirecting to secure PayU checkout...
+            Redirecting to secure PayU checkout (₹{activeAmount})...
           </h3>
           <p className="text-xs sm:text-sm text-slate-400">
             Please do not close this window.
@@ -1115,12 +1600,10 @@ export default function Home() {
         </div>
       )}
 
-      {/* PAYU CHECKOUT GATEWAY SCREEN */}
       {payState === "payu" && (
         <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn">
           <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 text-slate-800 my-auto">
             
-            {/* PayU Top Header Bar */}
             <div className="bg-[#f8fafc] border-b border-slate-200 px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between sticky top-0 z-10">
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] sm:text-[11px] font-medium text-slate-500">pay securely with</span>
@@ -1129,14 +1612,13 @@ export default function Home() {
                 </div>
               </div>
               <button 
-                onClick={() => setPayState("form1")}
+                onClick={() => setPayState(paymentStage === "kit_3999" ? "kit_payment" : "form1")}
                 className="text-slate-400 hover:text-slate-700 text-xs px-2 py-0.5 rounded font-medium"
               >
                 ✕ Cancel
               </button>
             </div>
 
-            {/* Merchant Details Bar */}
             <div className="bg-white px-3.5 py-2 sm:px-5 sm:py-2.5 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-[11px] shrink-0">
@@ -1144,7 +1626,7 @@ export default function Home() {
                 </div>
                 <div>
                   <h4 className="text-[11px] sm:text-xs font-bold text-slate-900 leading-tight">Worldexcellencecouncil</h4>
-                  <span className="text-[9.5px] sm:text-[10.5px] text-slate-500">Order Summary <strong className="text-slate-900 font-bold">₹499</strong></span>
+                  <span className="text-[9.5px] sm:text-[10.5px] text-slate-500">Order Summary <strong className="text-slate-900 font-bold">₹{activeAmount}</strong></span>
                 </div>
               </div>
               <button className="text-[9.5px] sm:text-[10.5px] text-emerald-600 font-semibold hover:underline">
@@ -1152,7 +1634,6 @@ export default function Home() {
               </button>
             </div>
 
-            {/* Compact Tabs */}
             <div className="bg-slate-50 border-b border-slate-200 p-1.5 flex gap-1 overflow-x-auto">
               <button
                 onClick={() => setPayuTab("upi")}
@@ -1187,7 +1668,6 @@ export default function Home() {
               </button>
             </div>
 
-            {/* Tab Body */}
             <div className="p-3 sm:p-4">
               {payuTab === "upi" && (
                 <div className="space-y-2.5">
@@ -1205,9 +1685,10 @@ export default function Home() {
 
                     <button 
                       onClick={handlePayuPaymentSuccess}
+                      disabled={loading}
                       className="mt-2 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold py-2 rounded-lg shadow-sm active:scale-98 transition-all"
                     >
-                      Proceed to Pay ₹499 →
+                      {loading ? "Updating Payment..." : `Proceed to Pay ₹${activeAmount} →`}
                     </button>
                   </div>
 
@@ -1253,9 +1734,10 @@ export default function Home() {
                   </div>
                   <button
                     onClick={handlePayuPaymentSuccess}
+                    disabled={loading}
                     className="w-full bg-[#059669] hover:bg-emerald-600 text-white font-bold py-2 rounded-lg text-[11px] mt-1 shadow-sm active:scale-98"
                   >
-                    Pay ₹499
+                    {loading ? "Updating Payment..." : `Pay ₹${activeAmount}`}
                   </button>
                 </div>
               )}
@@ -1288,7 +1770,6 @@ export default function Home() {
                 </div>
               )}
 
-              {/* Bottom Note */}
               <div className="border-t border-slate-100 pt-2 mt-2.5 text-[8.5px] text-slate-400 flex items-center justify-between">
                 <span>256-Bit SSL Protection</span>
                 <span className="font-semibold text-slate-600">Secured by payU</span>
@@ -1315,7 +1796,6 @@ export default function Home() {
           </p>
         </div>
 
-        {/* Mobile View */}
         <div className="md:hidden relative w-full overflow-hidden">
           <div className="animate-workflow-mobile gap-3 py-1">
             {[...workflowCards, ...workflowCards].map((item, idx) => (
@@ -1345,7 +1825,6 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Desktop View */}
         <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {workflowCards.map((item, idx) => (
             <div 
@@ -1381,7 +1860,7 @@ export default function Home() {
           <div className="lg:col-span-5 relative group">
             <div className="glow-card h-60 sm:h-96 w-full rounded-xl sm:rounded-2xl overflow-hidden shadow-xl sm:shadow-2xl border border-slate-200 bg-slate-950 relative">
               <img 
-                src="https://images.unsplash.com/photo-1567427017947-545c5f8d16ad?auto=format&fit=crop&w=900&q=85" 
+                src="/Photo/award-kit-02.webp" 
                 alt="Award Kit showcase" 
                 className="w-full h-full object-cover brightness-95 group-hover:scale-105 transition-transform duration-700" 
               />
@@ -1569,7 +2048,6 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8 items-stretch">
-            {/* Step 1 Card */}
             <div className="glow-card bg-white text-slate-900 rounded-xl sm:rounded-2xl p-4 sm:p-8 shadow-xl flex flex-col justify-between border-2 border-amber-400">
               <div>
                 <span className="bg-amber-100 text-amber-800 text-[8.5px] sm:text-[10px] font-extrabold uppercase px-2 py-0.5 rounded tracking-wider">
@@ -1597,7 +2075,6 @@ export default function Home() {
               </button>
             </div>
 
-            {/* Step 2 Card */}
             <div className="glow-card bg-slate-900/90 text-white border border-slate-700 rounded-xl sm:rounded-2xl p-4 sm:p-8 shadow-xl flex flex-col justify-between">
               <div>
                 <span className="bg-slate-800 text-slate-300 text-[8.5px] sm:text-[10px] font-extrabold uppercase px-2 py-0.5 rounded tracking-wider">
