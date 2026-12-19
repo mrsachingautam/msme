@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { doc, setDoc, getDoc, arrayUnion } from "firebase/firestore";
+import React, { useState, useEffect, useRef } from "react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { doc, setDoc, getDoc, arrayUnion, runTransaction } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { 
   Award, 
@@ -18,8 +20,9 @@ import {
   BadgeCheck, 
   Globe, 
   Layers, 
-  Clock, 
   ArrowRight, 
+  Printer,
+  Home as HomeIcon,
   Menu, 
   X,
   QrCode
@@ -43,12 +46,47 @@ const AWARD_CATEGORIES = [
   "Other",
 ];
 
-function generateCustomerId(name: string, contact: string): string {
-  const cleanName = (name || "XX").replace(/[^a-zA-Z]/g, "").toUpperCase();
-  const namePart = (cleanName + "X").slice(0, 2);
-  const cleanPhone = (contact || "00").replace(/\D/g, "");
-  const phonePart = cleanPhone.slice(-2).padStart(2, "0");
-  return `${namePart}${phonePart}`;
+function getTodayYYMMDD(): string {
+  const istNow = new Date(
+    new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })
+  );
+  const yy = String(istNow.getFullYear()).slice(-2);
+  const mm = String(istNow.getMonth() + 1).padStart(2, "0");
+  const dd = String(istNow.getDate()).padStart(2, "0");
+  return `${yy}${mm}${dd}`;
+}
+
+async function generateNextNominationId(): Promise<string> {
+  const datePrefix = getTodayYYMMDD();
+  const counterRef = doc(db, "counters", "nominations");
+  const nextSerial = await runTransaction(db, async (transaction) => {
+    const counterSnapshot = await transaction.get(counterRef);
+    const currentCount = counterSnapshot.exists()
+      ? Number(counterSnapshot.data().count ?? 0)
+      : 0;
+
+    if (!Number.isSafeInteger(currentCount) || currentCount < 0) {
+      throw new Error("Nomination serial counter is invalid.");
+    }
+
+    const updatedCount = currentCount + 1;
+    if (!Number.isSafeInteger(updatedCount)) {
+      throw new Error("Nomination serial counter has reached its limit.");
+    }
+
+    transaction.set(
+      counterRef,
+      {
+        datePrefix,
+        count: updatedCount,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return updatedCount;
+  });
+
+  return `${datePrefix}-${String(nextSerial).padStart(3, "0")}`;
 }
 
 function isNominationPaid(data: any): boolean {
@@ -80,6 +118,7 @@ function isKitAlreadyPaid(data: any): boolean {
 }
 
 export default function Home() {
+  const router = useRouter();
   const [formData, setFormData] = useState({
     fullName: "",
     email: "",
@@ -112,6 +151,7 @@ export default function Home() {
   const [payState, setPayState] = useState<"form1" | "redirecting" | "payu" | "form2" | "kit_payment" | "completed">("form1");
   const [paymentStage, setPaymentStage] = useState<"nomination_499" | "kit_3999">("nomination_499");
   const [kitCompleted, setKitCompleted] = useState<boolean>(false);
+  const [kitPaymentTxnId, setKitPaymentTxnId] = useState("");
   const [formSubmittedCardVisible, setFormSubmittedCardVisible] = useState<boolean>(false);
   const [payuTab, setPayuTab] = useState<"upi" | "cards" | "wallets" | "netbanking">("upi");
   const [loading, setLoading] = useState(false);
@@ -119,12 +159,21 @@ export default function Home() {
 
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [timeLeft, setTimeLeft] = useState({ hours: 9, minutes: 24, seconds: 12 });
+  const [activeRecognitionStage, setActiveRecognitionStage] = useState(0);
+  const recognitionStageTrackRef = useRef<HTMLDivElement>(null);
 
   const activeAmount = paymentStage === "kit_3999" ? 3999 : 499;
+  const nominationProgress =
+    payState === "completed" ? 100 :
+    payState === "kit_payment" ? 75 :
+    payState === "form2" ? 50 : 25;
 
-  const getActiveId = () =>
-    customerId || generateCustomerId(formData.fullName, formData.phone);
+  const ensureActiveId = async (): Promise<string> => {
+    if (customerId) return customerId;
+    const newId = await generateNextNominationId();
+    setCustomerId(newId);
+    return newId;
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -148,6 +197,33 @@ export default function Home() {
           .then((snap) => {
             const snapData = snap.exists() ? snap.data() : null;
             if (isKitAlreadyPaid(snapData)) {
+              const saved = snapData!;
+              setFormData((previous) => ({
+                ...previous,
+                fullName: String(saved.name || previous.fullName),
+                phone: String(saved.contact || previous.phone),
+                email: String(saved.email || previous.email),
+              }));
+              setStep2Data((previous) => ({
+                ...previous,
+                businessName: String(saved.brandName || previous.businessName),
+                category: String(saved.categoryOption || saved.category || previous.category),
+                customCategory: String(saved.customCategory || previous.customCategory),
+                designation: String(saved.designation || previous.designation),
+                experience: String(saved.experience || previous.experience),
+                trophyText: String(saved.trophyInscription || previous.trophyText),
+                gstUdyam: String(saved.gstUdyam || previous.gstUdyam),
+                journeyNotes: String(saved.journeyNotes || previous.journeyNotes),
+                achievementsNotes: String(saved.achievementsNotes || previous.achievementsNotes),
+                flatHouse: String(saved.flatHouse || previous.flatHouse),
+                areaStreet: String(saved.areaStreet || previous.areaStreet),
+                landmark: String(saved.landmark || previous.landmark),
+                city: String(saved.city || previous.city),
+                state: String(saved.state || previous.state),
+                pincode: String(saved.pincode || previous.pincode),
+                declarationAccepted: Boolean(saved.declarationAccepted || previous.declarationAccepted),
+              }));
+              setKitPaymentTxnId(String(saved.kitTxnId || saved.kitPaymentId || ""));
               setKitCompleted(true);
               setPayState("completed");
             } else if (isNominationPaid(snapData)) {
@@ -158,8 +234,9 @@ export default function Home() {
               alert("₹499 payment has not been completed yet. Please complete payment first.");
             }
           })
-          .catch(() => {
+          .catch((error) => {
             setPayState("form1");
+            alert(`Unable to verify payment status: ${error instanceof Error ? error.message : "Please try again."}`);
           });
       } else if (params.get("payment") === "failed") {
         alert("Payment could not be completed or was cancelled. Please try again.");
@@ -168,16 +245,184 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
-        if (prev.minutes > 0) return { ...prev, minutes: 59, seconds: 59 };
-        if (prev.hours > 0) return { ...prev, hours: prev.hours - 1, minutes: 59, seconds: 59 };
-        return prev;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
+    const root = document.querySelector<HTMLElement>(".public-home");
+    if (!root || !("IntersectionObserver" in window)) return;
+
+    const revealItems = root.querySelectorAll<HTMLElement>(
+      "section > div, .glow-card, .mobile-card-motion, .hero-mobile-visual, #process-flow > div > div"
+    );
+    revealItems.forEach((item) => {
+      if (item.closest("#nomination-card") || item.querySelector("#nomination-card")) return;
+      if (item.matches("section > div") && !item.querySelector("h1, h2, h3")) return;
+      item.classList.add("scroll-reveal");
+      if (item.matches("section > div")) item.classList.add("mobile-section-motion");
+    });
+
+    root.classList.add("scroll-reveal-ready");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          entry.target.classList.toggle("is-visible", entry.isIntersecting);
+        });
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -5% 0px" }
+    );
+    revealItems.forEach((item) => {
+      if (item.classList.contains("scroll-reveal")) observer.observe(item);
+    });
+
+    return () => {
+      observer.disconnect();
+      root.classList.remove("scroll-reveal-ready");
+    };
   }, []);
+
+  useEffect(() => {
+    const track = recognitionStageTrackRef.current;
+    if (!track) return;
+
+    let updateFrame = 0;
+    const updateActiveStage = () => {
+      window.cancelAnimationFrame(updateFrame);
+      updateFrame = window.requestAnimationFrame(() => {
+        const cards = Array.from(track.querySelectorAll<HTMLElement>(".recognition-stage-card"));
+        if (cards.length === 0) return;
+
+        const trackCenter = track.getBoundingClientRect().left + track.clientWidth / 2;
+        const nearestIndex = cards.reduce((nearest, card, index) => {
+          const currentBounds = card.getBoundingClientRect();
+          const nearestBounds = cards[nearest].getBoundingClientRect();
+          return Math.abs(currentBounds.left + currentBounds.width / 2 - trackCenter)
+            < Math.abs(nearestBounds.left + nearestBounds.width / 2 - trackCenter)
+            ? index
+            : nearest;
+        }, 0);
+        setActiveRecognitionStage(nearestIndex);
+      });
+    };
+
+    track.addEventListener("scroll", updateActiveStage, { passive: true });
+    updateActiveStage();
+    return () => {
+      track.removeEventListener("scroll", updateActiveStage);
+      window.cancelAnimationFrame(updateFrame);
+    };
+  }, []);
+
+  useEffect(() => {
+    const track = document.querySelector<HTMLElement>(".recognition-stage-track");
+    const mobileViewport = window.matchMedia("(max-width: 639px)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!track || reducedMotion.matches) return;
+
+    const cards = Array.from(track.querySelectorAll<HTMLElement>(".recognition-stage-card"));
+    if (cards.length < 2) return;
+
+    let pointerPaused = false;
+    let touchPaused = false;
+    let focusPaused = false;
+    let touchResumeTimeout: number | undefined;
+
+    const pauseOnTouch = () => {
+      touchPaused = true;
+      if (touchResumeTimeout !== undefined) window.clearTimeout(touchResumeTimeout);
+    };
+    const resumeAfterTouch = () => {
+      if (touchResumeTimeout !== undefined) window.clearTimeout(touchResumeTimeout);
+      touchResumeTimeout = window.setTimeout(() => {
+        touchPaused = false;
+      }, 4000);
+    };
+
+    const advanceCarousel = () => {
+      if (!mobileViewport.matches || reducedMotion.matches || pointerPaused || touchPaused || focusPaused || document.hidden) return;
+
+      const trackRect = track.getBoundingClientRect();
+      if (trackRect.bottom <= 0 || trackRect.top >= window.innerHeight) return;
+
+      const viewportCenter = trackRect.left + track.clientWidth / 2;
+      const currentIndex = cards.reduce((nearestIndex, card, index) => {
+        const cardRect = card.getBoundingClientRect();
+        const nearestRect = cards[nearestIndex].getBoundingClientRect();
+        return Math.abs(cardRect.left + cardRect.width / 2 - viewportCenter)
+          < Math.abs(nearestRect.left + nearestRect.width / 2 - viewportCenter)
+          ? index
+          : nearestIndex;
+      }, 0);
+      const nextIndex = (currentIndex + 1) % cards.length;
+      const nextCardRect = cards[nextIndex].getBoundingClientRect();
+      const targetLeft = track.scrollLeft
+        + nextCardRect.left
+        + nextCardRect.width / 2
+        - viewportCenter;
+
+      track.scrollTo({
+        left: Math.max(0, Math.min(targetLeft, track.scrollWidth - track.clientWidth)),
+        behavior: "smooth",
+      });
+    };
+
+    const interval = window.setInterval(advanceCarousel, 3600);
+    const onPointerEnter = () => { pointerPaused = true; };
+    const onPointerLeave = () => { pointerPaused = false; };
+    const onFocusIn = () => { focusPaused = true; };
+    const onFocusOut = () => { focusPaused = false; };
+
+    track.addEventListener("pointerenter", onPointerEnter);
+    track.addEventListener("pointerleave", onPointerLeave);
+    track.addEventListener("focusin", onFocusIn);
+    track.addEventListener("focusout", onFocusOut);
+    track.addEventListener("touchstart", pauseOnTouch, { passive: true });
+    track.addEventListener("touchend", resumeAfterTouch, { passive: true });
+    track.addEventListener("touchcancel", resumeAfterTouch, { passive: true });
+
+    return () => {
+      window.clearInterval(interval);
+      if (touchResumeTimeout !== undefined) window.clearTimeout(touchResumeTimeout);
+      track.removeEventListener("pointerenter", onPointerEnter);
+      track.removeEventListener("pointerleave", onPointerLeave);
+      track.removeEventListener("focusin", onFocusIn);
+      track.removeEventListener("focusout", onFocusOut);
+      track.removeEventListener("touchstart", pauseOnTouch);
+      track.removeEventListener("touchend", resumeAfterTouch);
+      track.removeEventListener("touchcancel", resumeAfterTouch);
+    };
+  }, []);
+
+  const goToRecognitionStage = (index: number) => {
+    const track = recognitionStageTrackRef.current;
+    const card = track?.querySelectorAll<HTMLElement>(".recognition-stage-card")[index];
+    if (!track || !card) return;
+
+    const trackCenter = track.getBoundingClientRect().left + track.clientWidth / 2;
+    const cardBounds = card.getBoundingClientRect();
+    track.scrollTo({
+      left: Math.max(
+        0,
+        Math.min(
+          track.scrollLeft + cardBounds.left + cardBounds.width / 2 - trackCenter,
+          track.scrollWidth - track.clientWidth
+        )
+      ),
+      behavior: "smooth",
+    });
+  };
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [mobileMenuOpen]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
@@ -264,10 +509,9 @@ export default function Home() {
     setFormSubmittedCardVisible(false);
     setPayState("redirecting");
 
-    const generatedId = generateCustomerId(formData.fullName, formData.phone);
-    setCustomerId(generatedId);
-
     try {
+      const generatedId = await generateNextNominationId();
+      setCustomerId(generatedId);
       await setDoc(
         doc(db, "nominations", generatedId),
         {
@@ -307,7 +551,8 @@ export default function Home() {
       setLoading(false);
       setPayState("payu");
     } catch (err) {
-      alert("Server connection error. Please check your internet and try again.");
+      const message = err instanceof Error ? err.message : "Please check your internet and try again.";
+      alert(`Unable to start nomination: ${message}`);
       setPayState("form1");
       setLoading(false);
     }
@@ -319,13 +564,12 @@ export default function Home() {
       return;
     }
 
-    const activeId = getActiveId();
-    setCustomerId(activeId);
     setLoading(true);
     setPaymentStage("kit_3999");
     setPayState("redirecting");
 
     try {
+      const activeId = await ensureActiveId();
       const res = await fetch("/api/payu", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -343,22 +587,23 @@ export default function Home() {
       }
       setLoading(false);
       setPayState("payu");
-    } catch {
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Please try again.";
+      alert(`Unable to start Award Kit payment: ${message}`);
       setLoading(false);
-      setPayState("payu");
+      setPayState("kit_payment");
     }
   };
 
   const handlePayuPaymentSuccess = async () => {
     setLoading(true);
-    const activeId = getActiveId();
-    setCustomerId(activeId);
     const nowIso = new Date().toISOString();
-    const generatedTxn =
-      payuData?.txnid ||
-      (paymentStage === "kit_3999" ? `KIT_${activeId}_${Date.now().toString().slice(-6)}` : `TXN_${activeId}_${Date.now().toString().slice(-6)}`);
 
     try {
+      const activeId = await ensureActiveId();
+      const generatedTxn =
+        payuData?.txnid ||
+        (paymentStage === "kit_3999" ? `KIT_${activeId}_${Date.now().toString().slice(-6)}` : `TXN_${activeId}_${Date.now().toString().slice(-6)}`);
       if (paymentStage === "kit_3999") {
         await setDoc(
           doc(db, "nominations", activeId),
@@ -385,6 +630,7 @@ export default function Home() {
           { merge: true }
         );
         setKitCompleted(true);
+        setKitPaymentTxnId(generatedTxn);
         setTimeout(() => {
           setLoading(false);
           setPayState("completed");
@@ -427,12 +673,120 @@ export default function Home() {
     }
   };
 
+  const handlePrintReceipt = () => {
+    const receipt = document.querySelector<HTMLElement>(".receipt-print-target");
+    if (!receipt) {
+      alert("The payment receipt is not available to print.");
+      return;
+    }
+
+    const printWindow = window.open("", "_blank", "width=900,height=900");
+    if (!printWindow) {
+      alert("Please allow pop-ups to print your receipt.");
+      return;
+    }
+
+    const stylesheetMarkup = Array.from(
+      document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')
+    )
+      .map((link) => `<link rel="stylesheet" href="${link.href}">`)
+      .join("");
+    const embeddedStyles = Array.from(document.querySelectorAll("style"))
+      .map((style) => style.outerHTML)
+      .join("");
+
+    printWindow.addEventListener(
+      "afterprint",
+      () => printWindow.close(),
+      { once: true }
+    );
+
+    printWindow.document.open();
+    printWindow.document.write(`<!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Award Kit Payment Receipt</title>
+          <base href="${window.location.origin}/">
+          ${stylesheetMarkup}
+          ${embeddedStyles}
+          <style>
+            html, body { min-height: 0 !important; background: #fff !important; }
+            body { margin: 0 !important; padding: 20px !important; }
+            .receipt-print-target { position: static !important; width: 100% !important; max-width: 760px !important; margin: 0 auto !important; }
+            .receipt-print-actions { display: none !important; }
+            @media print {
+              @page { margin: 12mm; }
+              body { padding: 0 !important; }
+              .receipt-print-target { position: static !important; max-width: none !important; margin: 0 !important; }
+            }
+          </style>
+        </head>
+        <body>${receipt.outerHTML}</body>
+      </html>`);
+    printWindow.document.close();
+
+    const stylesheetLoads = Array.from(
+      printWindow.document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')
+    ).map((link) => new Promise<void>((resolve) => {
+      if (link.sheet) {
+        resolve();
+        return;
+      }
+
+      const finish = () => {
+        printWindow.clearTimeout(timeoutId);
+        resolve();
+      };
+      const timeoutId = printWindow.setTimeout(finish, 3000);
+      link.addEventListener("load", finish, { once: true });
+      link.addEventListener("error", finish, { once: true });
+    }));
+
+    void Promise.all([Promise.all(stylesheetLoads), printWindow.document.fonts.ready]).then(() => {
+      if (printWindow.closed) return;
+      printWindow.focus();
+      printWindow.print();
+    });
+  };
+
+  const handleBackToHome = () => {
+    setFormData({ fullName: "", email: "", phone: "", termsAccepted: false });
+    setCustomerId("");
+    setStep2Data({
+      businessName: "",
+      category: "MSME Excellence Award",
+      customCategory: "",
+      designation: "",
+      experience: "2–5 years",
+      trophyText: "",
+      gstUdyam: "",
+      journeyNotes: "",
+      achievementsNotes: "",
+      pincode: "",
+      flatHouse: "",
+      areaStreet: "",
+      landmark: "",
+      city: "",
+      state: "",
+      declarationAccepted: false,
+    });
+    setPayState("form1");
+    setPaymentStage("nomination_499");
+    setKitCompleted(false);
+    setKitPaymentTxnId("");
+    setFormSubmittedCardVisible(false);
+    setPayuData(null);
+    setPayuTab("upi");
+    router.push("/");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const handleStep2Submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
 
-    const activeId = getActiveId();
-    setCustomerId(activeId);
     const nowIso = new Date().toISOString();
 
     const finalCategory =
@@ -450,6 +804,7 @@ export default function Home() {
       .join(", ");
 
     try {
+      const activeId = await ensureActiveId();
       let alreadyKitPaid = kitCompleted;
       if (!alreadyKitPaid && activeId) {
         try {
@@ -556,60 +911,87 @@ export default function Home() {
     }
   ];
 
-  const workflowCards = [
-    {
-      num: "01",
-      img: "/Photo/Nomination.png",
-      title: "Nomination Review Desk",
-      badge: "Document Verification",
-      desc: "Business details and preliminary records are systematically indexed for council verification."
-    },
-    {
-      num: "02",
-      img: "/Photo/Profile Review-2026.png",
-      title: "Profile Review Workflow",
-      badge: "Jury Assessment",
-      desc: "Submitted operational metrics are organized for final panel eligibility scoring."
-    },
-    {
-      num: "03",
-      img: "/Photo/Award Kit Preparation-2026.png",
-      title: "Award Kit Preparation",
-      badge: "Cushioned Packing",
-      desc: "Confirmed award kits move to certificate authentication, custom packaging, and dispatch."
-    },
-    {
-      num: "04",
-      img: "/Photo/Recognition Kit-2026.png",
-      title: "Recognition Kit Preview",
-      badge: "Gold Trophy & Plaque",
-      desc: "A premium ensemble of bespoke gold trophy, framed certificate, medal, and digital assets."
-    },
-    {
-      num: "05",
-      img: "/Photo/Recognition Showcase.png",
-      title: "Recognition Showcase",
-      badge: "Office Display",
-      desc: "Distinguished awards crafted for office display, brand credibility, and client trust."
-    },
-    {
-      num: "06",
-      img: "/Photo/Celebrating Enterprise.png",
-      title: "Celebrating Enterprise Achievement",
-      badge: "National Felicitation",
-      desc: "An enduring physical milestone honoring founders, business leadership, and growing teams."
-    }
-  ];
-
   const activeStep2CategoryLabel =
     step2Data.category === "Other"
       ? step2Data.customCategory.trim() || "Other"
       : step2Data.category;
 
   return (
-    <div className="min-h-screen bg-[#fafaf9] text-slate-800 font-sans selection:bg-amber-400 selection:text-slate-900 overflow-x-hidden">
+    <div className="public-home min-h-screen bg-[#fafaf9] text-slate-800 font-sans selection:bg-amber-400 selection:text-slate-900 overflow-x-hidden">
       
       <style jsx global>{`
+        .announcement-track {
+          display: flex;
+          width: max-content;
+          animation: announcementMarquee 22s linear infinite;
+        }
+        .announcement-copy {
+          flex: 0 0 auto;
+          margin: 0;
+          padding: 0 24px;
+          white-space: nowrap;
+        }
+        .announcement-copy--duplicate {
+          display: block;
+        }
+        @keyframes announcementMarquee {
+          from { transform: translateX(0); }
+          to { transform: translateX(-50%); }
+        }
+        @keyframes nominationProgressShimmer {
+          from { background-position: 100% 0; }
+          to { background-position: -100% 0; }
+        }
+        .nomination-progress-fill {
+          background-image: linear-gradient(90deg, #f59e0b 0%, #fde68a 48%, #f59e0b 100%);
+          background-size: 200% 100%;
+          transition: width 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
+        }
+        .nomination-progress-fill.is-loading {
+          animation: nominationProgressShimmer 1.4s linear infinite;
+        }
+        @keyframes nominationStatusPulse {
+          0%, 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.65); }
+          50% { opacity: 0.68; transform: scale(0.84); box-shadow: 0 0 0 5px rgba(251, 191, 36, 0); }
+        }
+        .nomination-status-light {
+          animation: nominationStatusPulse 1.2s ease-in-out infinite;
+        }
+        @keyframes msmeBannerPulse {
+          0%, 100% {
+            border-color: rgba(245, 158, 11, 0.48);
+            box-shadow: 0 8px 24px rgba(245, 158, 11, 0.16);
+          }
+          50% {
+            border-color: rgba(245, 158, 11, 0.82);
+            box-shadow: 0 12px 32px rgba(245, 158, 11, 0.28);
+          }
+        }
+        .msme-day-banner {
+          border-color: rgba(245, 158, 11, 0.58);
+          background: linear-gradient(110deg, #fffdf5 0%, #fbfcf9 52%, #f1f8f8 100%);
+          box-shadow: 0 8px 24px rgba(245, 158, 11, 0.16);
+          transition: transform 300ms ease, box-shadow 300ms ease, border-color 300ms ease;
+        }
+        .recognition-stage-track {
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
+        .recognition-stage-track::-webkit-scrollbar {
+          display: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .recognition-stage-track {
+            scroll-behavior: auto;
+          }
+        }
+        @keyframes mobileHeroPhotoBreath {
+          0%, 100% { transform: scale(1); }
+          50% { transform: scale(1.045); }
+        }
+        .mobile-hero-photo {
+          transform-origin: 50% 28%;
+        }
         .glow-card {
           position: relative;
           transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease, border-color 0.4s ease;
@@ -630,39 +1012,6 @@ export default function Home() {
           }
         }
 
-        @keyframes pulseGlow {
-          0%, 100% {
-            box-shadow: 0 10px 30px rgba(0,0,0,0.8), 0 0 16px rgba(245, 158, 11, 0.3);
-            border-color: rgba(245, 158, 11, 0.45);
-          }
-          50% {
-            box-shadow: 0 15px 38px rgba(0,0,0,0.85), 0 0 28px rgba(251, 191, 36, 0.65);
-            border-color: rgba(251, 191, 36, 0.85);
-          }
-        }
-        .hero-glow-card {
-          animation: pulseGlow 3s ease-in-out infinite;
-          transition: all 0.3s ease;
-        }
-        .hero-glow-card:hover {
-          transform: translateY(-4px) scale(1.02);
-          box-shadow: 0 20px 45px rgba(0,0,0,0.9), 0 0 35px rgba(245, 158, 11, 0.8) !important;
-          border-color: #f59e0b !important;
-        }
-
-        @keyframes workflowScroll {
-          0% { transform: translateX(0%); }
-          100% { transform: translateX(-50%); }
-        }
-        .animate-workflow-mobile {
-          display: flex;
-          width: 200%;
-          animation: workflowScroll 22s linear infinite;
-        }
-        .animate-workflow-mobile:hover {
-          animation-play-state: paused;
-        }
-
         @keyframes marquee {
           0% { transform: translateX(0%); }
           100% { transform: translateX(-50%); }
@@ -675,25 +1024,117 @@ export default function Home() {
         .animate-marquee:hover {
           animation-play-state: paused;
         }
+        @keyframes mobileCardFloat {
+          from { transform: translateY(8px) scale(0.99); }
+          to { transform: translateY(0) scale(1); }
+        }
+        @keyframes mobileSectionReveal {
+          from { opacity: 0.35; transform: translateY(24px) scale(0.985); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes faqAnswerIn {
+          from { opacity: 0; transform: translateY(-5px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes mobileMenuPopupIn {
+          from { opacity: 0; transform: translateY(-8px) scale(0.985); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .mobile-menu-popup {
+          animation: mobileMenuPopupIn 180ms ease-out both;
+        }
+        .faq-answer {
+          animation: faqAnswerIn 280ms ease-out both;
+        }
+        .scroll-reveal {
+          transition: opacity 650ms ease, transform 650ms cubic-bezier(0.2, 0.7, 0.2, 1);
+        }
+        .scroll-reveal-ready .scroll-reveal {
+          opacity: 0;
+          transform: translateY(28px) scale(0.985);
+        }
+        .scroll-reveal-ready .scroll-reveal.is-visible {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+        @media (max-width: 640px) {
+          .mobile-hero-photo {
+            animation: mobileHeroPhotoBreath 4.5s ease-in-out infinite;
+          }
+          .msme-day-banner {
+            animation: msmeBannerPulse 3.6s ease-in-out infinite;
+          }
+          .announcement-track {
+            animation-duration: 18s;
+          }
+          .announcement-copy {
+            padding: 0 18px;
+          }
+          .mobile-section-motion.is-visible {
+            animation: mobileSectionReveal 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+          }
+          .msme-day-banner.mobile-section-motion.is-visible {
+            animation: mobileSectionReveal 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both, msmeBannerPulse 3.6s ease-in-out 700ms infinite;
+          }
+          .scroll-reveal.is-visible .mobile-card-motion,
+          .mobile-card-motion.is-visible {
+            animation: mobileCardFloat 650ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .announcement-track,
+          .scroll-reveal,
+          .scroll-reveal-ready .scroll-reveal,
+          .mobile-section-motion,
+          .mobile-card-motion,
+          .scroll-reveal.is-visible .mobile-card-motion,
+          .mobile-card-motion.is-visible,
+          .faq-answer,
+          .mobile-menu-popup,
+          .mobile-hero-photo,
+          .msme-day-banner,
+          .msme-day-banner.mobile-section-motion.is-visible,
+          .nomination-progress-fill,
+          .nomination-status-light,
+          .animate-marquee {
+            animation: none;
+            opacity: 1;
+            transform: none;
+            transition: none;
+          }
+          .announcement-track {
+            width: 100%;
+            justify-content: center;
+            animation: none;
+          }
+          .announcement-copy {
+            padding: 0 8px;
+            text-align: center;
+            white-space: normal;
+          }
+          .announcement-copy--duplicate {
+            display: none;
+          }
+        }
+        @media (min-width: 641px) {
+          .msme-day-banner:hover,
+          .msme-day-banner:focus-within {
+            transform: translateY(-3px);
+            border-color: rgba(245, 158, 11, 0.98);
+            box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.65), 0 0 28px rgba(245, 158, 11, 0.4), 0 16px 38px rgba(245, 158, 11, 0.22);
+          }
+        }
       `}</style>
 
-      {/* 1. TOP SCARCITY / DATE BAR */}
-      <div className="bg-[#f59e0b] text-slate-950 px-2.5 sm:px-4 py-1.5 sm:py-2 text-[10px] sm:text-xs font-medium flex flex-col sm:flex-row justify-between items-center gap-1 sm:gap-2 border-b border-amber-600/20 shadow-xs">
-        <div className="text-center sm:text-left leading-tight">
-          <span className="font-bold">MSME Day: 27 June 2026</span>
-          <span className="hidden sm:inline text-amber-900 mx-1.5">•</span>
-          <span className="hidden sm:inline">Celebrating Business Growth in India</span>
-        </div>
-        <div className="flex items-center gap-2 font-semibold text-[9.5px] sm:text-xs">
-          <span className="bg-amber-950 text-amber-300 px-2 py-0.5 rounded-full font-bold">
-            8 nominations left
-          </span>
-          <div className="flex items-center gap-1 font-mono text-[9.5px] sm:text-[11px] bg-amber-400/90 px-1.5 py-0.5 rounded">
-            <Clock className="w-3 h-3 text-slate-900" />
-            <span>{String(timeLeft.hours).padStart(2, "0")}h</span>:
-            <span>{String(timeLeft.minutes).padStart(2, "0")}m</span>:
-            <span>{String(timeLeft.seconds).padStart(2, "0")}s</span>
-          </div>
+      {/* 1. AWARDS ANNOUNCEMENT BAR */}
+      <div className="overflow-hidden border-b border-amber-600/20 bg-amber-400 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-950 shadow-xs sm:text-xs">
+        <div className="announcement-track">
+          <p className="announcement-copy">
+            MSME Excellence Awards 2026 <span className="mx-1.5 text-amber-900">•</span> Independent Business Recognition Platform
+          </p>
+          <p aria-hidden="true" className="announcement-copy announcement-copy--duplicate">
+            MSME Excellence Awards 2026 <span className="mx-1.5 text-amber-900">•</span> Independent Business Recognition Platform
+          </p>
         </div>
       </div>
 
@@ -731,8 +1172,10 @@ export default function Home() {
 
             <button 
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="lg:hidden p-1 rounded-md text-slate-200 hover:text-white hover:bg-slate-800 transition-colors focus:outline-none"
-              aria-label="Toggle Menu"
+              className="rounded-lg p-2 text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 lg:hidden"
+              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-navigation-dialog"
             >
               {mobileMenuOpen ? <X className="w-5 h-5 text-amber-400" /> : <Menu className="w-5 h-5 text-amber-400" />}
             </button>
@@ -742,203 +1185,274 @@ export default function Home() {
 
       {/* MOBILE TRANSPARENT FROSTED-GLASS POPUP */}
       {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-2xl flex flex-col justify-between pt-16 pb-6 px-5 transition-all duration-300">
-          <div className="space-y-3">
-            <div className="flex justify-between items-center border-b border-white/10 pb-2.5">
-              <span className="text-[9.5px] font-bold text-amber-400 uppercase tracking-widest">
+        <div
+          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-slate-950/65 px-3 pb-4 pt-12 backdrop-blur-sm lg:hidden sm:pt-24"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setMobileMenuOpen(false);
+          }}
+        >
+          <div id="mobile-navigation-dialog" role="dialog" aria-modal="true" aria-label="Mobile navigation" className="mobile-menu-popup max-h-[calc(100vh-4rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-[22px] border border-amber-300/25 bg-gradient-to-b from-[#101d37] via-[#111a31] to-[#071329] text-white shadow-[0_24px_80px_rgba(2,6,23,0.65)] ring-1 ring-white/10">
+            <div className="space-y-4 p-5">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <span className="text-xs font-bold uppercase tracking-widest text-amber-400">
                 NAVIGATION
               </span>
               <button 
                 onClick={() => setMobileMenuOpen(false)}
-                className="text-xs text-slate-400 hover:text-white"
+                className="text-sm text-slate-400 transition-colors hover:text-white"
               >
-                ✕ Close
+                Close
               </button>
             </div>
 
-            <div className="flex flex-col space-y-0.5">
+            <div className="flex flex-col">
               <button 
                 onClick={() => scrollToSection("process-flow")}
-                className="text-left py-2.5 text-xs font-medium text-slate-100 border-b border-white/5 hover:text-amber-400 transition-colors flex justify-between items-center"
+                className="flex items-center justify-between border-b border-white/10 py-3.5 text-left text-sm font-medium text-slate-100 transition-colors hover:text-amber-400"
               >
-                <span>Process Flow</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                <span>How It Works</span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
               </button>
               <button 
                 onClick={() => scrollToSection("award-kit")}
-                className="text-left py-2.5 text-xs font-medium text-slate-100 border-b border-white/5 hover:text-amber-400 transition-colors flex justify-between items-center"
+                className="flex items-center justify-between border-b border-white/10 py-3.5 text-left text-sm font-medium text-slate-100 transition-colors hover:text-amber-400"
               >
-                <span>Award Kit Deliverables</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                <span>Award Kit</span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
               </button>
               <button 
                 onClick={() => scrollToSection("pricing-section")}
-                className="text-left py-2.5 text-xs font-medium text-slate-100 border-b border-white/5 hover:text-amber-400 transition-colors flex justify-between items-center"
+                className="flex items-center justify-between border-b border-white/10 py-3.5 text-left text-sm font-medium text-slate-100 transition-colors hover:text-amber-400"
               >
-                <span>Transparent Pricing (₹499 vs ₹3,999)</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                <span>Pricing</span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
               </button>
               <button 
                 onClick={() => scrollToSection("faq-section")}
-                className="text-left py-2.5 text-xs font-medium text-slate-100 border-b border-white/5 hover:text-amber-400 transition-colors flex justify-between items-center"
+                className="flex items-center justify-between border-b border-white/10 py-3.5 text-left text-sm font-medium text-slate-100 transition-colors hover:text-amber-400"
               >
-                <span>Frequently Asked Questions</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                <span>FAQs</span>
+                <ArrowRight className="h-4 w-4 text-slate-400" />
               </button>
             </div>
 
             <button
               onClick={() => scrollToSection("nomination-card")}
-              className="w-full mt-3 bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 font-bold py-2.5 rounded-lg text-xs uppercase tracking-wider shadow-lg shadow-amber-500/25 active:scale-95"
+              className="mt-1 w-full rounded-lg bg-gradient-to-r from-[#ff9800] to-[#f57c00] py-3.5 text-sm font-bold uppercase tracking-wider text-slate-950 shadow-lg shadow-amber-500/25 transition active:scale-[0.98]"
             >
-              Pay ₹499 & Nominate Now
+              Start Nomination · ₹499
             </button>
           </div>
-
-          <div className="pt-3 border-t border-white/10 flex justify-between items-center text-[10px] text-slate-400">
-            <span>Support: 07971900008</span>
-            <span className="text-amber-400 font-mono text-[9px]">MEA 2026</span>
+            <div className="flex items-center justify-between border-t border-white/10 px-5 py-4 text-xs text-slate-400">
+              <a href="tel:07971900008" className="transition hover:text-amber-300">Call: 07971900008</a>
+              <span className="text-amber-300/80">Independent Recognition Platform</span>
+            </div>
           </div>
         </div>
       )}
 
-      {/* 3. HERO SECTION WITH ₹499 BREATHING GLOW CARD */}
-      <section className="relative bg-[#071329] text-white py-8 sm:py-24 px-3 sm:px-4 overflow-hidden border-b border-slate-800">
-        <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#f59e0b_1px,transparent_1px)] [background-size:18px_18px] pointer-events-none" />
+      {/* 3. IMAGE-LED HERO */}
+      <section className="relative isolate overflow-hidden bg-[#071329] text-white sm:min-h-[620px]">
+        <Image
+          src="/Photo/AUTHENTIC-2.png"
+          alt="Business owners holding their recognition award"
+          fill
+          priority
+          sizes="100vw"
+          className="absolute inset-0 hidden h-full w-full object-cover object-[62%_38%] sm:block"
+        />
+        <div className="absolute inset-0 hidden bg-gradient-to-r from-[#071329] via-[#071329]/95 to-[#071329]/20 sm:block" />
+        <div className="absolute inset-0 hidden bg-[radial-gradient(#fbbf24_0.7px,transparent_0.7px)] [background-size:20px_20px] opacity-[0.12] sm:block" />
 
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-10 items-center relative z-10 w-full">
-          
-          <div className="lg:col-span-7 space-y-3 sm:space-y-6 text-center lg:text-left">
-            <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 text-[9.5px] sm:text-xs font-semibold uppercase tracking-wider">
-              <Sparkles className="w-3 h-3 text-amber-400" /> Indian MSME Day • 27 June 2026
+        <div className="relative h-[340px] overflow-hidden sm:hidden">
+          <Image
+            src="/Photo/AUTHENTIC-2.png"
+            alt="Award winners at a recognition ceremony"
+            fill
+            priority
+            sizes="100vw"
+            className="mobile-hero-photo object-cover object-[50%_24%]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#071329] via-[#071329]/10 to-[#071329]/10" />
+          <div className="absolute left-5 top-5 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-200">
+            <Trophy className="h-4 w-4" />
+            Illustrative award moment
+          </div>
+        </div>
+
+        <div className="relative mx-auto flex max-w-7xl items-center px-5 py-8 sm:min-h-[620px] sm:px-8 sm:py-14 lg:px-10">
+          <div className="max-w-2xl">
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300 sm:text-xs">
+              <Sparkles className="h-3.5 w-3.5" />
+              MSME Excellence Awards • 2026
             </div>
-
-            <h1 className="text-2xl sm:text-5xl lg:text-6xl font-serif font-bold text-white leading-[1.25] tracking-tight">
-              India’s Trusted Recognition Platform for MSMEs & Entrepreneurs
+            <h1 className="max-w-xl font-serif text-4xl font-bold leading-[1.04] tracking-tight text-white sm:text-6xl lg:text-7xl">
+              Celebrating the people behind India’s growing businesses.
             </h1>
-
-            <p className="text-slate-300 text-[11.5px] sm:text-lg leading-relaxed max-w-2xl font-light mx-auto lg:mx-0">
-              Nominate your business and be recognized for your growth, hard work and contribution.
+            <p className="mt-6 max-w-xl text-sm leading-7 text-slate-200 sm:text-base">
+              Share your business journey and explore an independent recognition platform created for MSMEs and entrepreneurs.
             </p>
-
-            <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 pt-1 sm:pt-2 justify-center lg:justify-start">
+            <div className="mt-7 flex flex-col gap-3 sm:flex-row">
               <button
                 onClick={() => scrollToSection("nomination-card")}
-                className="w-full sm:w-auto bg-[#f59e0b] hover:bg-amber-400 text-slate-950 font-bold px-5 sm:px-7 py-2.5 sm:py-3.5 rounded-lg text-xs sm:text-sm transition-all shadow-xl shadow-amber-500/20 active:scale-95 hover:-translate-y-0.5"
+                className="w-full rounded-lg bg-amber-400 px-5 py-3 text-sm font-extrabold text-[#071329] shadow-lg shadow-amber-400/20 transition hover:-translate-y-0.5 hover:bg-amber-300 sm:w-auto"
               >
-                Pay ₹499 & Nominate Now
+                Start nomination · ₹499
               </button>
               <button
                 onClick={() => scrollToSection("process-flow")}
-                className="w-full sm:w-auto bg-transparent hover:bg-slate-800/80 text-white border border-slate-600 hover:border-slate-400 font-semibold px-4 sm:px-6 py-2.5 sm:py-3.5 rounded-lg text-xs sm:text-sm transition-all"
+                className="w-full rounded-lg border border-white/25 bg-white/5 px-5 py-3 text-sm font-bold text-white transition hover:border-amber-300/70 hover:bg-white/10 sm:w-auto"
               >
-                Explore transparent process
+                See how it works
               </button>
             </div>
-
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 sm:gap-6 pt-1.5 sm:pt-4 text-[9.5px] sm:text-xs text-slate-300 font-medium">
-              <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5 text-amber-400" /> A neutral initiative</span>
-              <span className="flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5 text-amber-400" /> Secure PayU checkout</span>
-              <span className="flex items-center gap-1"><Award className="w-3.5 h-3.5 text-amber-400" /> ₹3,999 Kit optional</span>
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-amber-300/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-100 sm:hidden">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-amber-300" />
+              ₹499 includes application & basic profile review.
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2 text-[9px] font-medium text-slate-200 sm:mt-6 sm:flex sm:flex-wrap sm:gap-x-5 sm:gap-y-2 sm:text-xs">
+              <span className="flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/5 px-1.5 py-2 text-center leading-tight sm:min-h-0 sm:flex-row sm:justify-start sm:gap-2 sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:text-left">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-amber-300" /> Independent initiative
+              </span>
+              <span className="flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/5 px-1.5 py-2 text-center leading-tight sm:min-h-0 sm:flex-row sm:justify-start sm:gap-2 sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:text-left">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-300" /> Secure checkout
+              </span>
+              <span className="flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/5 px-1.5 py-2 text-center leading-tight sm:min-h-0 sm:flex-row sm:justify-start sm:gap-2 sm:rounded-none sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:text-left">
+                <Award className="h-4 w-4 shrink-0 text-amber-300" /> 15 award categories
+              </span>
             </div>
           </div>
-
-          <div className="lg:col-span-5 relative flex items-center justify-center min-h-[300px] sm:min-h-[480px] mt-2 lg:mt-0">
-            <div className="absolute right-2 top-0 w-52 sm:w-72 h-56 sm:h-[410px] rounded-xl sm:rounded-2xl overflow-hidden border border-slate-700 shadow-2xl rotate-6 opacity-60 pointer-events-none bg-slate-900">
-              <img 
-                src="/Photo/AUTHENTIC-3.png" 
-                alt="Ceremony setup" 
-                className="w-full h-full object-cover brightness-75"
-              />
-            </div>
-
-            <div className="relative w-56 sm:w-80 h-64 sm:h-[440px] rounded-xl sm:rounded-2xl overflow-hidden border-2 sm:border-4 border-amber-500/30 shadow-[0_20px_50px_rgba(0,0,0,0.9)] -rotate-3 group bg-slate-900 transition-all duration-300 hover:scale-105">
-              <img 
-                src="/Photo/AUTHENTIC-2.png" 
-                alt="MSME Excellence Awards" 
-                className="w-full h-full object-cover brightness-95"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent p-3 sm:p-5 flex flex-col justify-end">
-                <span className="text-[8px] sm:text-[10px] uppercase tracking-widest text-amber-400 font-bold">AUTHENTIC CEREMONY ASSETS</span>
-                <h4 className="text-[11px] sm:text-sm font-serif font-bold text-white">MSME Excellence Awards 2026</h4>
-              </div>
-            </div>
-
-            <div className="hero-glow-card absolute z-20 w-48 sm:w-72 bg-slate-900/85 backdrop-blur-xl border border-amber-400/50 p-3 sm:p-6 rounded-xl sm:rounded-2xl shadow-2xl text-center right-0 sm:right-4 bottom-0 sm:bottom-2 cursor-pointer">
-              <div className="text-[8.5px] sm:text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
-                NOMINATION FEE
-              </div>
-              <div className="text-2xl sm:text-5xl font-black text-amber-400 tracking-tight my-0.5">
-                ₹499
-              </div>
-              <p className="text-slate-200 text-[9.5px] sm:text-xs leading-tight mb-2 sm:mb-4 font-normal">
-                Application submission and basic profile review.
-              </p>
-              <button
-                onClick={() => scrollToSection("nomination-card")}
-                className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-100 font-bold text-[10.5px] sm:text-xs uppercase tracking-wider"
-              >
-                Start nomination <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </button>
-            </div>
-          </div>
-
         </div>
       </section>
 
-      {/* 4. PROCESS STEPPER STRIP */}
-      <div id="process-flow" className="bg-white border-b border-slate-200 py-2.5 sm:py-3 shadow-xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 grid grid-cols-2 md:grid-cols-4 gap-1.5 sm:gap-2 text-center">
+      {/* 4. PROCESS SUMMARY STRIP */}
+      <div className="relative z-10 border-b border-slate-200 bg-white py-3.5 sm:py-4">
+        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-3 px-4 sm:grid-cols-4 sm:gap-6">
           {[
-            { n: "01", t: "Easy payment" },
-            { n: "02", t: "Complete profile" },
-            { n: "03", t: "Eligibility status" },
-            { n: "04", t: "Pay ₹3,999 kit" }
-          ].map((item, idx) => (
-            <div key={idx} className="text-[10px] sm:text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5 p-0.5 hover:text-amber-600 transition-colors cursor-pointer">
-              <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-amber-500/20 text-amber-800 flex items-center justify-center font-bold text-[9px] sm:text-[10px] shrink-0">
-                {item.n}
-              </span>
-              <span>{item.t}</span>
+            { number: "01", label: "Easy payment" },
+            { number: "02", label: "Complete profile" },
+            { number: "03", label: "Eligibility status" },
+            { number: "04", label: "Pay ₹3,999 kit" },
+          ].map((step) => (
+            <div key={step.number} className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 sm:text-sm">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-100 text-[10px] font-black text-amber-800">{step.number}</span>
+              <span>{step.label}</span>
             </div>
           ))}
         </div>
       </div>
 
-      {/* 5. MSME DAY BANNER CARD */}
-      <section className="py-6 sm:py-12 px-3 sm:px-4 max-w-5xl mx-auto">
-        <div className="glow-card bg-[#fffdfa] border border-amber-200/90 rounded-xl sm:rounded-2xl p-4 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-6 shadow-sm">
-          <div className="flex items-start gap-2.5 sm:gap-4">
-            <div className="w-10 h-10 sm:w-14 sm:h-14 rounded-lg sm:rounded-2xl bg-[#071329] text-amber-400 flex flex-col items-center justify-center font-bold shrink-0 shadow-md">
-              <span className="text-sm sm:text-lg leading-none">27</span>
-              <span className="text-[7.5px] sm:text-[9px] uppercase tracking-wider text-slate-300">JUNE</span>
+      {/* 5. RECOGNITION SNAPSHOT */}
+      <section className="bg-[#fafaf9] px-2 py-4 text-white sm:px-0 sm:py-0">
+        <div className="relative isolate mx-auto min-h-[400px] overflow-hidden rounded-[28px] bg-[#071329] px-3 pb-12 pt-16 sm:min-h-[480px] sm:rounded-none sm:px-6 sm:pb-16 sm:pt-24">
+          <Image
+            src="/Photo/AUTHENTIC-3.png"
+            alt=""
+            fill
+            sizes="(max-width: 640px) 100vw, 1280px"
+            className="absolute inset-0 -z-20 object-cover object-center"
+          />
+          <div className="absolute inset-0 -z-10 bg-[#071329]/65" />
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-10 h-14 w-full sm:h-16" viewBox="0 0 1440 90" preserveAspectRatio="none">
+            <path fill="#fafaf9" d="M0 0H1440V34C1320 68 1240 20 1100 38S850 68 700 40 430 13 280 39 80 66 0 38Z" />
+          </svg>
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-14 w-full sm:h-16" viewBox="0 0 1440 90" preserveAspectRatio="none">
+            <path fill="#fafaf9" d="M0 90V54C140 27 230 70 380 51S650 26 800 52 1080 74 1230 49 1370 37 1440 54V90Z" />
+          </svg>
+          <div className="relative z-0 mx-auto max-w-5xl text-center">
+            <span className="text-[9px] font-black uppercase tracking-[0.24em] text-amber-300 sm:text-xs sm:tracking-[0.3em]">
+              MSME Excellence Awards 2026
+            </span>
+            <h2 className="mx-auto mt-3 max-w-3xl text-[26px] font-bold leading-tight text-white sm:text-5xl">
+              Recognition, made clear from the start.
+            </h2>
+            <div className="mt-6 grid grid-cols-3 gap-2 sm:mt-8 sm:gap-6">
+              {[
+                { icon: Award, value: "15", label: "Award categories" },
+                { icon: Layers, value: "5", label: "Clear process stages" },
+                { icon: CreditCard, value: "₹499", label: "Nomination fee" },
+              ].map((item) => (
+                <div key={item.label} className="rounded-xl border border-white/15 bg-slate-950/35 px-1.5 py-3 shadow-xl backdrop-blur-md sm:rounded-2xl sm:px-5 sm:py-5">
+                  <item.icon className="mx-auto h-5 w-5 text-amber-300 sm:h-7 sm:w-7" />
+                  <div className="mt-2 text-2xl font-black text-white sm:mt-3 sm:text-4xl">{item.value}</div>
+                  <div className="mt-1 text-[9px] font-semibold leading-tight text-slate-200 sm:text-sm">{item.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. MSME DAY BANNER CARD */}
+      <section className="mx-auto max-w-7xl px-3 py-6 sm:px-4 sm:py-12">
+        <div className="msme-day-banner flex flex-col items-center justify-between gap-4 rounded-2xl border p-4 sm:flex-row sm:gap-6 sm:rounded-[20px] sm:p-10">
+          <div className="flex w-full items-start gap-3 sm:gap-5">
+            <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-lg bg-[#071329] font-bold text-amber-400 shadow-md sm:h-[68px] sm:w-[68px] sm:rounded-[20px]">
+              <span className="text-base leading-none sm:text-2xl">27</span>
+              <span className="text-[8px] uppercase tracking-wider text-slate-300 sm:text-[10px]">JUNE</span>
             </div>
             <div>
-              <span className="text-[9px] sm:text-[11px] font-bold text-amber-600 uppercase tracking-widest block mb-0.5">
+              <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-amber-700 sm:text-xs">
                 World Micro, Small & Medium Enterprises (MSME) Day
               </span>
-              <h2 className="text-sm sm:text-2xl font-bold font-serif text-slate-900 mb-0.5 sm:mb-2 leading-snug">
+              <h2 className="mb-1 font-serif text-lg font-bold leading-snug text-slate-900 sm:mb-2 sm:text-3xl">
                 Honoring the businesses that move India forward.
               </h2>
-              <p className="text-[10.5px] sm:text-sm text-slate-600 leading-relaxed font-light">
+              <p className="text-xs font-light leading-relaxed text-slate-600 sm:text-base">
                 Celebrated worldwide on 27 June, MSME Day highlights small enterprises. MSME Excellence Awards 2026 is an independent recognition initiative built to honor this thriving community.
               </p>
             </div>
           </div>
           <button
             onClick={() => scrollToSection("nomination-card")}
-            className="w-full md:w-auto shrink-0 bg-[#071329] hover:bg-slate-800 text-white font-semibold px-4 sm:px-6 py-2 sm:py-3 rounded-lg text-[11px] sm:text-xs tracking-wider transition-all shadow-md active:scale-95 text-center hover:shadow-lg"
+            className="w-full shrink-0 rounded-lg bg-gradient-to-r from-[#071329] to-[#173c5c] px-4 py-3 text-center text-[13px] font-semibold tracking-wider text-white shadow-md transition-all active:scale-95 hover:shadow-lg sm:px-6 sm:py-4 sm:text-base md:w-auto md:min-w-[200px]"
           >
             Nominate at ₹499
           </button>
         </div>
       </section>
 
-      {/* 6. TWO-TONE SPLIT NOMINATION FORM CARD */}
-      <section id="nomination-card" className="py-5 sm:py-8 px-3 sm:px-4 max-w-5xl mx-auto">
-        <div className="glow-card bg-white rounded-xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden grid grid-cols-1 md:grid-cols-12">
+      {/* 7. BUSINESS RECOGNITION INTRODUCTION */}
+      <section className="px-4 py-10 sm:px-6 sm:py-16">
+        <div className="mx-auto grid max-w-7xl items-center gap-8 lg:grid-cols-2 lg:gap-16">
+          <div className="relative mx-auto grid h-[310px] w-full max-w-[500px] grid-cols-2 items-center justify-items-center sm:h-[390px]">
+            <Image src="/Photo/Celebrating Enterprise.png" alt="Business team celebrating an award" width={224} height={224} sizes="(max-width: 640px) 160px, 224px" className="h-40 w-40 rounded-full border-4 border-white object-cover shadow-xl sm:h-56 sm:w-56" />
+            <Image src="/Photo/Recognition Showcase.png" alt="Recognition trophy on display" width={160} height={160} sizes="(max-width: 640px) 112px, 160px" className="-ml-8 mt-8 h-28 w-28 rounded-full border-4 border-white object-cover shadow-xl sm:-ml-12 sm:h-40 sm:w-40" />
+            <Image src="/Photo/AUTHENTIC-2.png" alt="Entrepreneurs holding their award" width={160} height={160} sizes="(max-width: 640px) 112px, 160px" className="ml-3 -mt-7 h-28 w-28 rounded-full border-4 border-white object-cover shadow-xl sm:h-40 sm:w-40" />
+            <Image src="/Photo/award-kit-02.webp" alt="Award trophy and certificate set" width={208} height={208} sizes="(max-width: 640px) 144px, 208px" className="-ml-8 -mt-2 h-36 w-36 rounded-full border-4 border-white object-cover shadow-xl sm:-ml-12 sm:h-52 sm:w-52" />
+          </div>
+          <div className="max-w-xl">
+            <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700 sm:text-xs">
+              A platform for growing businesses
+            </span>
+            <h2 className="mt-3 font-sans text-3xl font-bold leading-tight text-[#071329] sm:text-5xl">
+              Your business journey deserves to be recognised.
+            </h2>
+            <p className="mt-4 text-sm leading-7 text-slate-600 sm:text-base">
+              MSME Excellence Awards 2026 is an independent recognition initiative for entrepreneurs and businesses. Explore the award categories, share your journey, and understand each step before you nominate.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-2">
+              {["Business growth", "Entrepreneurship", "Innovation", "Leadership"].map((item) => (
+                <span key={item} className="rounded-full border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  {item}
+                </span>
+              ))}
+            </div>
+            <button
+              onClick={() => scrollToSection("nomination-card")}
+              className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#d70852] px-5 py-3 text-sm font-bold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-[#bd0648]"
+            >
+              Explore nomination <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 8. TWO-TONE SPLIT NOMINATION FORM CARD */}
+      <section id="nomination-card" className={`py-5 sm:py-8 px-3 sm:px-4 mx-auto ${payState === "completed" ? "max-w-4xl" : "max-w-5xl"}`}>
+        <div className={`glow-card bg-white rounded-xl sm:rounded-2xl shadow-xl border border-slate-200 overflow-hidden ${payState === "completed" ? "block" : "grid grid-cols-1 md:grid-cols-12"}`}>
           
-          <div className="md:col-span-5 bg-[#071329] p-4 sm:p-8 text-white flex flex-col justify-between">
+          <div className={`${payState === "completed" ? "hidden" : "md:col-span-5 bg-[#071329] p-4 sm:p-8 text-white flex flex-col justify-between"}`}>
             <div>
               <span className="text-[9px] sm:text-[11px] uppercase tracking-widest text-amber-400 font-bold block mb-1">
                 {payState === "form2"
@@ -961,6 +1475,33 @@ export default function Home() {
                   ? "Your nomination dossier has been saved. Proceed to Step 4 to complete the ₹3,999 Award Kit & Recognition Package payment via PayU."
                   : "Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to proceed."}
               </p>
+
+              <div className="mb-3 sm:mb-5">
+                <div className="mb-1.5 flex items-center justify-between text-[8px] font-bold uppercase tracking-[0.14em] text-slate-300 sm:text-[10px]">
+                  <span>Nomination progress</span>
+                  <span className="text-amber-300">{nominationProgress}%</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Nomination progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={nominationProgress}
+                  className="h-1.5 overflow-hidden rounded-full bg-slate-700 sm:h-2"
+                >
+                  <div
+                    className={`nomination-progress-fill h-full rounded-full ${loading || payState === "redirecting" || payState === "payu" ? "is-loading" : ""}`}
+                    style={{ width: `${nominationProgress}%` }}
+                  />
+                </div>
+              </div>
+
+              {payState === "form1" && (
+                <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-300/25 bg-amber-400/10 px-2.5 py-1 text-[8px] font-bold uppercase tracking-wide text-amber-100 sm:mb-5 sm:text-[10px]">
+                  <span className="nomination-status-light h-2 w-2 rounded-full bg-amber-300" aria-hidden="true" />
+                  Limited slots · Nominations close soon
+                </div>
+              )}
 
               <div className="space-y-1.5 sm:space-y-3 text-[10px] sm:text-xs text-slate-200">
                 <div className={`flex items-center gap-2 ${payState === "form2" || payState === "kit_payment" || payState === "completed" ? "text-emerald-400 font-semibold" : ""}`}>
@@ -995,7 +1536,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="md:col-span-7 p-4 sm:p-8 bg-white">
+          <div className={`${payState === "completed" ? "w-full bg-white p-3 sm:p-6" : "md:col-span-7 bg-white p-4 sm:p-8"}`}>
             
             {(payState === "form1" || payState === "redirecting" || payState === "payu") && (
               <>
@@ -1113,14 +1654,14 @@ export default function Home() {
                   </p>
                 </div>
 
-                <form onSubmit={handleStep2Submit} className="space-y-2.5 sm:space-y-3">
+                <form noValidate onSubmit={handleStep2Submit} className="space-y-2.5 sm:space-y-3">
                   <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
                     <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
                       1. Nomination Verification & Award Programme
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Award Programme / Category *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Award Programme / Category</label>
                         <select
                           name="category"
                           value={step2Data.category}
@@ -1135,11 +1676,10 @@ export default function Home() {
                         </select>
                       </div>
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Name on Trophy / Certificate *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Name on Trophy / Certificate</label>
                         <input
                           type="text"
                           name="trophyText"
-                          required
                           placeholder="Exact name for certificate & trophy"
                           value={step2Data.trophyText}
                           onChange={handleStep2Change}
@@ -1150,11 +1690,10 @@ export default function Home() {
 
                     {step2Data.category === "Other" && (
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Specify Other Award / Category *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Specify Other Award / Category</label>
                         <input
                           type="text"
                           name="customCategory"
-                          required
                           placeholder="Enter your custom award or category name"
                           value={step2Data.customCategory}
                           onChange={handleStep2Change}
@@ -1170,11 +1709,10 @@ export default function Home() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Organisation / Business Name *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Organisation / Business Name</label>
                         <input
                           type="text"
                           name="businessName"
-                          required
                           placeholder="Company/business name or Independent"
                           value={step2Data.businessName}
                           onChange={handleStep2Change}
@@ -1182,11 +1720,10 @@ export default function Home() {
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Current Profession / Designation *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Current Profession / Designation</label>
                         <input
                           type="text"
                           name="designation"
-                          required
                           placeholder="e.g. Founder, MD, Doctor, Consultant"
                           value={step2Data.designation}
                           onChange={handleStep2Change}
@@ -1271,11 +1808,10 @@ export default function Home() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Pincode *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Pincode</label>
                         <input
                           type="text"
                           name="pincode"
-                          required
                           pattern="[0-9]{6}"
                           maxLength={6}
                           title="Please enter a valid 6-digit PIN code"
@@ -1286,11 +1822,10 @@ export default function Home() {
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Flat, House no., Building, Company *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Flat, House no., Building, Company</label>
                         <input
                           type="text"
                           name="flatHouse"
-                          required
                           placeholder="Shop/Plot/Office No. & Building"
                           value={step2Data.flatHouse}
                           onChange={handleStep2Change}
@@ -1301,11 +1836,10 @@ export default function Home() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Area, Street, Sector, Village *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Area, Street, Sector, Village</label>
                         <input
                           type="text"
                           name="areaStreet"
-                          required
                           placeholder="Colony, Road, Sector or Village"
                           value={step2Data.areaStreet}
                           onChange={handleStep2Change}
@@ -1327,11 +1861,10 @@ export default function Home() {
 
                     <div className="grid grid-cols-2 gap-2 sm:gap-3">
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Town/City *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">Town/City</label>
                         <input
                           type="text"
                           name="city"
-                          required
                           placeholder="e.g. Greater Noida"
                           value={step2Data.city}
                           onChange={handleStep2Change}
@@ -1339,10 +1872,9 @@ export default function Home() {
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">State *</label>
+                        <label className="text-[10px] sm:text-xs font-semibold text-slate-700 block mb-0.5">State</label>
                         <select
                           name="state"
-                          required
                           value={step2Data.state}
                           onChange={handleStep2Change}
                           className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-900 focus:outline-none focus:border-amber-500"
@@ -1394,13 +1926,12 @@ export default function Home() {
                       <input
                         type="checkbox"
                         name="declarationAccepted"
-                        required
                         checked={step2Data.declarationAccepted}
                         onChange={handleStep2Change}
                         className="mt-0.5 accent-amber-500 w-3.5 h-3.5 shrink-0"
                       />
                       <span className="text-[10px] sm:text-xs font-semibold text-slate-800">
-                        I agree to the Applicant Declaration & Submission Confirmation terms. *
+                        I agree to the Applicant Declaration & Submission Confirmation terms.
                       </span>
                     </label>
                   </div>
@@ -1537,19 +2068,12 @@ export default function Home() {
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setPayState("form2")}
-                    className="sm:w-auto px-4 py-2.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
-                  >
-                    ← Edit Details
-                  </button>
+                <div className="pt-1">
                   <button
                     type="button"
                     onClick={handleStartKitPayment}
                     disabled={loading}
-                    className="flex-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-95"
+                    className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold py-2.5 sm:py-3 rounded-lg text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-95"
                   >
                     <CreditCard className="w-4 h-4" />
                     {loading ? "Opening PayU..." : "Pay ₹3,999 via PayU →"}
@@ -1559,27 +2083,92 @@ export default function Home() {
             )}
 
             {payState === "completed" && (
-              <div className="text-center py-6 space-y-3">
-                <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
-                  <CheckCircle2 className="w-7 h-7" />
+              <div className="receipt-print-target mx-auto max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-gradient-to-br from-[#102b50] via-[#183b66] to-[#071329] text-white shadow-xl">
+                <div className="receipt-print-header px-5 py-7 text-center sm:px-8 sm:py-9">
+                  <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_0_0_9px_rgba(16,185,129,0.16)] sm:h-20 sm:w-20">
+                    <CheckCircle2 className="h-9 w-9" />
+                  </div>
+                  <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-300 sm:text-xs">Payment successful</p>
+                  <h4 className="font-serif text-3xl font-bold leading-tight sm:text-4xl">
+                    Your Award Kit &amp; Recognition Package is confirmed.
+                  </h4>
+                  <p className="mx-auto mt-4 max-w-lg text-sm leading-relaxed text-blue-100 sm:text-base">
+                    Thank you, {formData.fullName || "applicant"}. Our team will verify the certificate and trophy details before dispatch processing.
+                  </p>
                 </div>
-                <h4 className="text-base sm:text-xl font-bold font-serif text-slate-900">
-                  ₹3,999 Award Kit Payment Confirmed!
-                </h4>
-                <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
-                  Thank you, <strong>{formData.fullName}</strong>. Your Award Kit order for <strong>{step2Data.businessName}</strong> ({activeStep2CategoryLabel}) is confirmed under ID <strong>{customerId}</strong>.
-                </p>
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-[10.5px] text-emerald-900 text-left max-w-xs mx-auto">
-                  Trophy & certificate preparation is queued for dispatch to your address ({step2Data.pincode}). Updates will be sent to {formData.phone}.
-                </div>
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setPayState("form2")}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
-                  >
-                    <span>✏️ Edit Address or Trophy Details</span>
-                  </button>
+
+                <div className="px-4 pb-5 sm:px-7 sm:pb-7">
+                  <div className="receipt-print-summary rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 sm:p-6">
+                    <div className="mb-4 flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                      <div>
+                        <h5 className="text-lg font-bold text-slate-900 sm:text-xl">Order Summary</h5>
+                        <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:text-xs">Application ID: {customerId || "—"}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-800 sm:text-xs">Confirmed</span>
+                    </div>
+
+                    <dl className="space-y-3.5 text-sm sm:text-base">
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Nominee</dt>
+                        <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{formData.fullName || "—"}</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Business</dt>
+                        <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{step2Data.businessName || "—"}</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Certificate name</dt>
+                        <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{step2Data.trophyText || formData.fullName || "—"}</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Award category</dt>
+                        <dd className="min-w-0 break-words text-right font-semibold text-slate-900">{activeStep2CategoryLabel}</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Order type</dt>
+                        <dd className="min-w-0 break-words text-right font-semibold text-slate-900">Award Kit &amp; Recognition Package</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Amount paid</dt>
+                        <dd className="min-w-0 text-right font-bold text-slate-900">₹3,999</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Transaction ID</dt>
+                        <dd className="min-w-0 break-all text-right font-semibold text-slate-900">{kitPaymentTxnId || "—"}</dd>
+                      </div>
+                      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-3">
+                        <dt className="min-w-0 text-slate-500">Status</dt>
+                        <dd className="min-w-0 text-right font-semibold text-emerald-700">Confirmed</dd>
+                      </div>
+                    </dl>
+
+                    <div className="receipt-print-next mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700 sm:text-sm">
+                      <strong className="text-slate-900">Expected timeline:</strong> Dispatch processing begins after final detail verification. Updates will be sent to {formData.phone || "your registered phone number"}.
+                    </div>
+                  </div>
+
+                  <p className="mt-4 px-2 text-center text-[10px] leading-relaxed text-blue-100/80 sm:text-xs">
+                    This receipt confirms your payment for the Award Kit &amp; Recognition Package.
+                  </p>
+
+                  <div className="receipt-print-actions mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={handlePrintReceipt}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-300 to-amber-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-md transition hover:from-amber-200 hover:to-amber-400 active:scale-[0.99]"
+                    >
+                      <Printer className="h-4 w-4" />
+                      Print Receipt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBackToHome}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white shadow-md transition hover:bg-blue-600 active:scale-[0.99]"
+                    >
+                      <HomeIcon className="h-4 w-4" />
+                      Back to Home
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1780,80 +2369,200 @@ export default function Home() {
         </div>
       )}
 
-      {/* 7. INSIDE THE RECOGNITION WORKFLOW */}
-      <section className="py-8 sm:py-20 px-3 sm:px-4 max-w-7xl mx-auto overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-5 sm:mb-12 gap-3 sm:gap-6">
-          <div>
-            <span className="text-[9px] sm:text-[11px] font-bold text-amber-600 uppercase tracking-widest block mb-0.5">
-              INSIDE THE RECOGNITION WORKFLOW
-            </span>
-            <h2 className="text-lg sm:text-4xl font-serif font-bold text-slate-900">
-              Your recognition journey from nomination to presentation.
-            </h2>
+      {/* 9. AWARD CATEGORIES */}
+      <section id="award-categories" className="bg-[#f5f4e9] px-4 py-6 sm:px-6 sm:py-16">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-4 flex flex-col gap-3 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700 sm:text-xs">Find your place</span>
+              <h2 className="mt-2 text-3xl font-bold text-[#071329] sm:text-4xl">Explore award categories.</h2>
+            </div>
+            <p className="max-w-lg text-sm leading-6 text-slate-600">
+              Choose the category that best reflects your work when you complete your business profile.
+            </p>
           </div>
-          <p className="text-[11px] sm:text-sm text-slate-600 max-w-md leading-relaxed font-light">
-            Your application moves through a structured process: payment confirmation, profile completion, initial eligibility check, verification, and award kit processing.
-          </p>
-        </div>
-
-        <div className="md:hidden relative w-full overflow-hidden">
-          <div className="animate-workflow-mobile gap-3 py-1">
-            {[...workflowCards, ...workflowCards].map((item, idx) => (
-              <div 
-                key={idx} 
-                className="w-56 shrink-0 bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs flex flex-col justify-between glow-card"
+          <div className="grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-3">
+            {AWARD_CATEGORIES.map((category, index) => (
+              <div
+                key={category}
+                className="mobile-card-motion group flex min-h-[68px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-2 shadow-sm transition hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md sm:min-h-14 sm:gap-3 sm:px-4 sm:py-3"
+                style={{ animationDelay: `${index * 40}ms`, transitionDelay: `${index * 40}ms` }}
               >
-                <div className="h-36 w-full overflow-hidden bg-slate-900 relative">
-                  <img 
-                    src={item.img} 
-                    alt={item.title} 
-                    className="w-full h-full object-cover brightness-95" 
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#071329] text-amber-300">
+                  {category === "Other" ? <Sparkles className="h-4 w-4" /> : <Trophy className="h-4 w-4" />}
+                </span>
+                <span className="text-xs font-bold leading-tight text-slate-800 sm:text-sm">{category}</span>
+              </div>
+            ))}
+          </div>
+          <button
+            onClick={() => scrollToSection("nomination-card")}
+            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[#071329] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#173c61]"
+          >
+            Start your nomination <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      </section>
+
+      {/* 10. RECOGNITION JOURNEY */}
+      <section id="process-flow" className="bg-[#fafaf9] px-4 py-10 sm:px-6 sm:py-16">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-7 grid gap-3 sm:mb-10 sm:grid-cols-2 sm:items-end">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700 sm:text-xs">
+                Inside the recognition workflow
+              </span>
+              <h2 className="mt-2 max-w-3xl font-serif text-2xl font-bold leading-tight text-[#071329] sm:text-4xl">
+                Your recognition journey from nomination to presentation.
+              </h2>
+            </div>
+            <p className="text-sm leading-6 text-slate-600">
+              Your application moves through a structured process: payment confirmation, profile completion, initial eligibility check, verification, and award kit processing.
+            </p>
+          </div>
+          <div
+            aria-label="Recognition journey stages"
+            className="recognition-stage-track -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth px-4 pb-4 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:pb-0 sm:snap-none lg:grid-cols-3"
+            role="region"
+            ref={recognitionStageTrackRef}
+            tabIndex={0}
+          >
+            {[
+              {
+                badge: "Document Verification",
+                title: "Nomination Review Desk",
+                description: "Business details and preliminary records are systematically indexed for council verification.",
+                image: "/Photo/Nomination.png",
+                alt: "Business team reviewing nomination documents and records",
+              },
+              {
+                badge: "Jury Assessment",
+                title: "Profile Review Workflow",
+                description: "Submitted operational metrics are organized for final panel eligibility scoring.",
+                image: "/Photo/Profile Review-2026.png",
+                alt: "Review team assessing a business profile",
+              },
+              {
+                badge: "Cushioned Packing",
+                title: "Award Kit Preparation",
+                description: "Confirmed award kits move to certificate authentication, custom packaging, and dispatch.",
+                image: "/Photo/Award Kit Preparation-2026.png",
+                alt: "Team preparing an award kit and certificates for dispatch",
+              },
+              {
+                badge: "Gold Trophy & Plaque",
+                title: "Recognition Kit Preview",
+                description: "A premium ensemble of bespoke gold trophy, framed certificate, medal, and digital assets.",
+                image: "/Photo/Recognition Kit-2026.png",
+                alt: "Trophy, medal, and framed certificate in a recognition kit",
+              },
+              {
+                badge: "Office Display",
+                title: "Recognition Showcase",
+                description: "Distinguished awards crafted for office display, brand credibility, and client trust.",
+                image: "/Photo/Recognition Showcase.png",
+                alt: "Recognition award kit displayed in a showcase",
+              },
+              {
+                badge: "National Felicitation",
+                title: "Celebrating Enterprise Achievement",
+                description: "An enduring physical milestone honoring founders, business leadership, and growing teams.",
+                image: "/Photo/Celebrate-2026.png",
+                alt: "Entrepreneur celebrating an award on stage",
+              },
+            ].map((stage, index) => (
+              <article
+                key={stage.title}
+                className="recognition-stage-card mobile-card-motion group w-[88%] max-w-[390px] shrink-0 snap-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:border-amber-300 hover:shadow-lg sm:w-auto sm:max-w-none sm:shrink"
+                style={{ animationDelay: `${index * 80}ms`, transitionDelay: `${index * 80}ms` }}
+              >
+                <div className="relative aspect-[16/9] overflow-hidden bg-slate-100">
+                  <Image
+                    src={stage.image}
+                    alt={stage.alt}
+                    fill
+                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                    className="object-cover transition-transform duration-500 group-hover:scale-105"
                   />
-                  <div className="absolute top-2 left-2 bg-slate-950/80 backdrop-blur-md text-amber-400 text-[8px] font-bold px-1.5 py-0.5 rounded border border-amber-500/30">
-                    {item.badge}
-                  </div>
+                  <span className="absolute left-3 top-3 rounded bg-slate-950/90 px-2.5 py-1 text-[9px] font-bold text-amber-400 shadow-sm">
+                    {stage.badge}
+                  </span>
                 </div>
-                <div className="p-2.5 flex-1 flex flex-col justify-between bg-white">
-                  <div>
-                    <span className="text-[8px] font-bold text-amber-600 uppercase tracking-widest block mb-0.5">STAGE {item.num}</span>
-                    <h3 className="text-[11px] font-bold text-slate-900 mb-0.5">{item.title}</h3>
-                    <p className="text-[9.5px] text-slate-600 leading-snug font-light">{item.desc}</p>
-                  </div>
+                <div className="p-4 sm:p-5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-amber-700">
+                    Stage {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <h3 className="mt-1 text-base font-bold leading-snug text-[#071329] sm:text-lg">
+                    {stage.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                    {stage.description}
+                  </p>
                 </div>
+              </article>
+            ))}
+          </div>
+          <div className="mt-2 flex justify-center gap-2 sm:hidden" role="group" aria-label="Choose a recognition stage">
+            {Array.from({ length: 6 }, (_, index) => (
+              <button
+                key={index}
+                type="button"
+                aria-label={`Go to recognition stage ${index + 1}`}
+                aria-current={activeRecognitionStage === index ? "step" : undefined}
+                onClick={() => goToRecognitionStage(index)}
+                className={`h-2.5 rounded-full transition-all duration-300 ${
+                  activeRecognitionStage === index
+                    ? "w-6 bg-amber-500"
+                    : "w-2.5 bg-slate-300 hover:bg-amber-300"
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 11. BUSINESS PROFILE DETAILS */}
+      <section className="border-y border-slate-200 bg-[#f3f5f7] px-4 py-10 sm:px-6 sm:py-16">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-7 grid gap-3 sm:mb-10 sm:grid-cols-2 sm:items-end">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700 sm:text-xs">Before you begin</span>
+              <h2 className="mt-2 max-w-xl text-3xl font-bold leading-tight text-[#071329] sm:text-4xl">
+                Details that help tell your business story.
+              </h2>
+            </div>
+            <p className="text-sm leading-6 text-slate-600">
+              The nomination form collects the following information in stages. Registration details are optional; the form itself remains the source for required fields.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              { icon: BadgeCheck, title: "Nominee details", desc: "Applicant name, email address and contact number." },
+              { icon: Award, title: "Business & category", desc: "Business name and the award category you are applying for." },
+              { icon: Layers, title: "Role & experience", desc: "Your designation and relevant professional experience." },
+              { icon: ShieldCheck, title: "Registration details", desc: "Udyam or GST information, if you wish to provide it." },
+              { icon: Sparkles, title: "Journey & achievements", desc: "A short professional journey and significant milestones." },
+            ].map((item, index) => (
+              <div
+                key={item.title}
+                className="mobile-card-motion relative min-h-36 rounded-2xl border border-amber-200/80 bg-gradient-to-br from-white to-[#f7f9f8] p-5 shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-md"
+                style={{ animationDelay: `${index * 70}ms`, transitionDelay: `${index * 70}ms` }}
+              >
+                <span className="absolute right-4 top-3 text-3xl font-black text-amber-500/25">0{index + 1}</span>
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#071329] text-amber-300">
+                    <item.icon className="h-5 w-5" />
+                  </span>
+                  <h3 className="max-w-[72%] text-base font-bold text-slate-900">{item.title}</h3>
+                </div>
+                <p className="mt-4 text-sm leading-6 text-slate-600">{item.desc}</p>
               </div>
             ))}
           </div>
         </div>
-
-        <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {workflowCards.map((item, idx) => (
-            <div 
-              key={idx} 
-              className="glow-card group bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
-            >
-              <div className="h-56 w-full overflow-hidden bg-slate-900 relative">
-                <img 
-                  src={item.img} 
-                  alt={item.title} 
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 brightness-95 group-hover:brightness-100" 
-                />
-                <div className="absolute top-3 left-3 bg-slate-950/80 backdrop-blur-md text-amber-400 text-[10px] font-bold px-2.5 py-1 rounded-md border border-amber-500/30">
-                  {item.badge}
-                </div>
-              </div>
-              <div className="p-5 flex-1 flex flex-col justify-between bg-white">
-                <div>
-                  <span className="text-[10px] font-bold text-amber-600 uppercase tracking-widest block mb-1">STAGE {item.num}</span>
-                  <h3 className="text-base font-bold text-slate-900 mb-1.5 group-hover:text-amber-600 transition-colors">{item.title}</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed font-light">{item.desc}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
       </section>
 
-      {/* 8. AWARD KIT & RECOGNITION PACKAGE SECTION */}
+      {/* 12. AWARD KIT & RECOGNITION PACKAGE SECTION */}
       <section id="award-kit" className="py-8 sm:py-20 bg-white border-y border-slate-200 px-3 sm:px-4">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-12 items-center">
           
@@ -1896,7 +2605,6 @@ export default function Home() {
                 { icon: ScrollText, title: "Certificate of Recognition", desc: "Laminated gold-foil credential prepared with verified business name." },
                 { icon: BadgeCheck, title: "Digital Winner Badge", desc: "For enterprise website, corporate email signature, and social profiles." },
                 { icon: Globe, title: "Online Winner Listing", desc: "Permanent searchable recognition record hosted on the platform portal." },
-                { icon: Truck, title: "Packaging & Doorstep Delivery", desc: "Insured, cushioned box dispatch with tracking updates on WhatsApp." },
                 { icon: Layers, title: "Social Media Creative", desc: "Branded digital announcements ready for LinkedIn, Instagram and WhatsApp." }
               ].map((item, idx) => (
                 <div 
@@ -1926,67 +2634,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 9. CLEAR & TRANSPARENT PROCESS */}
-      <section className="py-8 sm:py-20 px-3 sm:px-4 max-w-7xl mx-auto">
-        <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-14">
-          <span className="text-[9px] sm:text-[11px] font-bold text-amber-600 uppercase tracking-widest block mb-0.5">
-            CLEAR AND TRANSPARENT PROCESS
-          </span>
-          <h2 className="text-lg sm:text-4xl font-serif font-bold text-slate-900 mb-1.5 sm:mb-3">
-            Know exactly what happens after you apply.
-          </h2>
-          <p className="text-[11px] sm:text-sm text-slate-600 font-light">
-            No hidden category selection and no complicated first form. Your journey starts with basic details and secure payment.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 sm:gap-4">
-          {[
-            {
-              num: "01",
-              title: "Pay ₹499",
-              desc: "Submit your name, email and contact number, then complete payment through PayU."
-            },
-            {
-              num: "02",
-              title: "Complete profile",
-              desc: "Provide your business, shipping, certificate, and trophy name details once payment is complete."
-            },
-            {
-              num: "03",
-              title: "Eligibility result",
-              desc: "Payment and profile completeness are verified before displaying your eligibility result."
-            },
-            {
-              num: "04",
-              title: "Confirm award kit",
-              desc: "Eligible nominees can pay ₹3,999 to confirm the complete recognition package."
-            },
-            {
-              num: "05",
-              title: "Verification & dispatch",
-              desc: "Certificate details are verified before packaging and doorstep dispatch."
-            }
-          ].map((step, idx) => (
-            <div 
-              key={idx} 
-              className="glow-card bg-white border-t-2 sm:border-t-4 border-t-amber-500 border border-slate-200 p-3 sm:p-5 rounded-lg sm:rounded-xl shadow-xs flex flex-col justify-between group cursor-pointer"
-            >
-              <div>
-                <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#071329] group-hover:bg-amber-500 group-hover:text-slate-950 text-white flex items-center justify-center font-bold text-[10px] sm:text-xs mb-1.5 sm:mb-3 transition-colors">
-                  {step.num}
-                </div>
-                <h3 className="text-[11.5px] sm:text-sm font-bold text-slate-900 mb-1 group-hover:text-amber-600 transition-colors">{step.title}</h3>
-                <p className="text-[10px] sm:text-xs text-slate-600 leading-relaxed font-light">
-                  {step.desc}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 10. CAMPAIGN POSTERS CAROUSEL */}
+      {/* 13. CAMPAIGN POSTERS CAROUSEL */}
       <section className="py-8 sm:py-20 bg-slate-100/70 border-t border-slate-200 overflow-hidden">
         <div className="max-w-7xl mx-auto px-3 sm:px-4 mb-5 sm:mb-10 flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-6">
           <div>
@@ -2010,10 +2658,14 @@ export default function Home() {
                 className="glow-card w-56 sm:w-80 shrink-0 bg-white border border-slate-200 rounded-xl sm:rounded-2xl overflow-hidden shadow-xs sm:shadow-sm flex flex-col justify-between group cursor-pointer"
               >
                 <div className="h-64 sm:h-96 w-full relative overflow-hidden bg-slate-950">
-                  <img 
-                    src={card.img} 
-                    alt={card.title} 
-                    className="w-full h-full object-cover brightness-95 group-hover:scale-110 transition-transform duration-700" 
+                  <Image
+                    src={card.img}
+                    alt={card.title}
+                    fill
+                    loading="lazy"
+                    quality={75}
+                    sizes="(max-width: 639px) 224px, 320px"
+                    className="object-cover brightness-95 transition-transform duration-700 group-hover:scale-110"
                   />
                   <div className="absolute top-2 sm:top-3 right-2 sm:right-3 bg-amber-500 text-slate-950 font-black text-[8.5px] sm:text-[10px] px-2 py-0.5 rounded shadow-md">
                     ₹499 NOMINATION
@@ -2032,7 +2684,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 11. TRANSPARENT PRICING */}
+      {/* 14. TRANSPARENT PRICING */}
       <section id="pricing-section" className="py-8 sm:py-20 bg-[#071329] text-white px-3 sm:px-4">
         <div className="max-w-4xl mx-auto">
           <div className="text-center mb-6 sm:mb-14">
@@ -2103,7 +2755,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 12. FAQ ACCORDION SECTION */}
+      {/* 15. FAQ ACCORDION SECTION */}
       <section id="faq-section" className="py-8 sm:py-20 px-3 sm:px-4 max-w-4xl mx-auto">
         <div className="text-center mb-6 sm:mb-12">
           <span className="text-[9px] sm:text-[11px] font-bold text-amber-600 uppercase tracking-widest block mb-0.5">
@@ -2141,10 +2793,10 @@ export default function Home() {
               a: "Approved recognition assets may be displayed across your website, social media channels, office premises, and marketing materials, subject to platform terms."
             }
           ].map((item, idx) => (
-            <div key={idx} className="border border-slate-200 bg-white rounded-lg sm:rounded-xl overflow-hidden shadow-xs hover:border-amber-400 transition-colors">
+            <div key={idx} className="rounded-xl border border-amber-200/90 bg-gradient-to-r from-[#fffef8] to-[#f2f8f8] overflow-hidden shadow-sm transition hover:border-amber-400 hover:shadow-[0_8px_24px_rgba(245,158,11,0.2)] sm:rounded-2xl">
               <button
                 onClick={() => toggleFaq(idx)}
-                className="w-full text-left px-3.5 sm:px-6 py-2.5 sm:py-4 flex items-center justify-between text-xs sm:text-sm font-bold text-slate-800 hover:text-amber-600 transition-colors"
+                className="w-full text-left px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between text-xs sm:text-sm font-bold text-slate-800 hover:text-amber-700 transition-colors"
               >
                 <span>{item.q}</span>
                 <ChevronDown className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 transition-transform duration-200 ${openFaq === idx ? "rotate-180 text-amber-600" : ""}`} />
@@ -2173,7 +2825,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 13. COMPACT CLEAN FOOTER */}
+      {/* 16. COMPACT CLEAN FOOTER */}
       <footer className="bg-[#050e1f] text-slate-400 pt-8 sm:pt-16 pb-8 sm:pb-12 px-3 sm:px-4 border-t border-slate-800 text-xs">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-10 pb-6 sm:pb-12 border-b border-slate-800/80">
           <div className="md:col-span-5 space-y-2 sm:space-y-4">
@@ -2221,7 +2873,7 @@ export default function Home() {
         </div>
       </footer>
 
-      {/* 14. FLOATING SUPPORT BUTTONS */}
+      {/* 17. FLOATING SUPPORT BUTTONS */}
       <div className="fixed bottom-4 sm:bottom-6 right-3 sm:right-6 flex flex-col gap-2 sm:gap-2.5 z-30">
         <a
           href="tel:07971900008"
