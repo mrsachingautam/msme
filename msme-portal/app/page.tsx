@@ -195,6 +195,23 @@ function isKitAlreadyPaid(data: any): boolean {
   );
 }
 
+function submitToPayU(actionUrl: string, params: Record<string, string>) {
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = actionUrl;
+
+  Object.entries(params).forEach(([key, value]) => {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = key;
+    input.value = value ?? "";
+    form.appendChild(input);
+  });
+
+  document.body.appendChild(form);
+  form.submit();
+}
+
 function UdhyamBrandBadge({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
@@ -320,6 +337,8 @@ export default function Home() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const urlId = (params.get("id") || "").trim().toUpperCase();
+      const returnedTxnId = (params.get("txnid") || "").trim();
+      const returnedStage = (params.get("stage") || "").trim();
       if (urlId) {
         setCustomerId(urlId);
       }
@@ -334,60 +353,128 @@ export default function Home() {
           return;
         }
 
+        const nowIso = new Date().toISOString();
+
         getDoc(doc(db, "nominations", urlId))
-          .then((snap) => {
+          .then(async (snap) => {
             const snapData = snap.exists() ? snap.data() : null;
-            if (isKitAlreadyPaid(snapData)) {
-              const saved = snapData!;
+
+            if (snapData) {
               setFormData((previous) => ({
                 ...previous,
-                fullName: String(saved.name || previous.fullName),
-                phone: String(saved.contact || previous.phone),
-                email: String(saved.email || previous.email),
+                fullName: String(snapData.name || previous.fullName),
+                phone: String(snapData.contact || previous.phone),
+                email: String(snapData.email || previous.email),
               }));
               setStep2Data((previous) => ({
                 ...previous,
-                businessName: String(saved.brandName || previous.businessName),
+                businessName: String(snapData.brandName || previous.businessName),
                 category: String(
-                  saved.categoryOption || saved.category || previous.category
+                  snapData.categoryOption || snapData.category || previous.category
                 ),
                 customCategory: String(
-                  saved.customCategory || previous.customCategory
+                  snapData.customCategory || previous.customCategory
                 ),
-                designation: String(saved.designation || previous.designation),
-                experience: String(saved.experience || previous.experience),
+                designation: String(snapData.designation || previous.designation),
+                experience: String(snapData.experience || previous.experience),
                 trophyText: String(
-                  saved.trophyInscription || previous.trophyText
+                  snapData.trophyInscription || previous.trophyText
                 ),
-                gstUdyam: String(saved.gstUdyam || previous.gstUdyam),
-                journeyNotes: String(saved.journeyNotes || previous.journeyNotes),
+                gstUdyam: String(snapData.gstUdyam || previous.gstUdyam),
+                journeyNotes: String(snapData.journeyNotes || previous.journeyNotes),
                 achievementsNotes: String(
-                  saved.achievementsNotes || previous.achievementsNotes
+                  snapData.achievementsNotes || previous.achievementsNotes
                 ),
-                flatHouse: String(saved.flatHouse || previous.flatHouse),
-                areaStreet: String(saved.areaStreet || previous.areaStreet),
-                landmark: String(saved.landmark || previous.landmark),
-                city: String(saved.city || previous.city),
-                state: String(saved.state || previous.state),
-                pincode: String(saved.pincode || previous.pincode),
+                flatHouse: String(snapData.flatHouse || previous.flatHouse),
+                areaStreet: String(snapData.areaStreet || previous.areaStreet),
+                landmark: String(snapData.landmark || previous.landmark),
+                city: String(snapData.city || previous.city),
+                state: String(snapData.state || previous.state),
+                pincode: String(snapData.pincode || previous.pincode),
                 declarationAccepted: Boolean(
-                  saved.declarationAccepted || previous.declarationAccepted
+                  snapData.declarationAccepted || previous.declarationAccepted
                 ),
               }));
-              setKitPaymentTxnId(
-                String(saved.kitTxnId || saved.kitPaymentId || "")
-              );
+            }
+
+            if (
+              returnedStage === "kit_3499" ||
+              returnedTxnId.startsWith("KIT_") ||
+              isKitAlreadyPaid(snapData)
+            ) {
+              const finalKitTxn =
+                returnedTxnId ||
+                String(snapData?.kitTxnId || snapData?.kitPaymentId || "");
+
+              if (!isKitAlreadyPaid(snapData) && finalKitTxn) {
+                await setDoc(
+                  doc(db, "nominations", urlId),
+                  {
+                    id: urlId,
+                    status: "kit_paid",
+                    paidAmount: 3998,
+                    kitPaid: true,
+                    kitAmount: 3499,
+                    kitTxnId: finalKitTxn,
+                    kitPaidAt: nowIso,
+                    activityLog: arrayUnion({
+                      step: "Step 4",
+                      title: "₹3,499 Award Kit Paid",
+                      detail: `Kit Txn ID: ${finalKitTxn} • PayU Verified`,
+                      timestamp: nowIso,
+                      amount: 3499,
+                      txnid: finalKitTxn,
+                    }),
+                  },
+                  { merge: true }
+                );
+              }
+
+              setKitPaymentTxnId(finalKitTxn);
               setKitCompleted(true);
               setPayState("completed");
-            } else if (isNominationPaid(snapData)) {
+              return;
+            }
+
+            if (
+              returnedStage === "nomination_499" ||
+              returnedTxnId.startsWith("MSME_") ||
+              isNominationPaid(snapData)
+            ) {
+              const finalTxn =
+                returnedTxnId || String(snapData?.txnid || "");
+
+              if (!isNominationPaid(snapData) && finalTxn) {
+                await setDoc(
+                  doc(db, "nominations", urlId),
+                  {
+                    id: urlId,
+                    status: "499_paid",
+                    paidAmount: 499,
+                    txnid: finalTxn,
+                    paidAt: nowIso,
+                    activityLog: arrayUnion({
+                      step: "Step 2",
+                      title: "₹499 Nomination Fee Paid",
+                      detail: `Txn ID: ${finalTxn} • PayU Checkout Verified`,
+                      timestamp: nowIso,
+                      amount: 499,
+                      txnid: finalTxn,
+                    }),
+                  },
+                  { merge: true }
+                );
+              }
+
               setFormSubmittedCardVisible(false);
               setPayState("form2");
-            } else {
-              setPayState("form1");
-              alert(
-                "₹499 payment has not been completed yet. Please complete payment first."
-              );
+              return;
             }
+
+            setPayState("form1");
+            alert(
+              "₹499 payment has not been completed yet. Please complete payment first."
+            );
           })
           .catch((error) => {
             setPayState("form1");
@@ -398,6 +485,9 @@ export default function Home() {
             );
           });
       } else if (params.get("payment") === "failed") {
+        if (returnedStage === "kit_3499" || returnedTxnId.startsWith("KIT_")) {
+          setPayState("kit_payment");
+        }
         alert("Payment could not be completed or was cancelled. Please try again.");
       }
     }
@@ -758,6 +848,9 @@ export default function Home() {
         body: JSON.stringify({
           ...formData,
           customerId: generatedId,
+          nominationId: generatedId,
+          firstname: formData.fullName.trim(),
+          productinfo: "Udhyam Excellence Award 2027 Nomination",
           amount: 499,
           stage: "nomination_499",
         }),
@@ -765,7 +858,7 @@ export default function Home() {
 
       const data = await res.json();
 
-      if (!res.ok || data.error) {
+      if (!res.ok || data.error || !data.actionUrl || !data.params) {
         alert(
           data.error ||
             "Unable to load the payment gateway. Please try again."
@@ -776,8 +869,7 @@ export default function Home() {
       }
 
       setPayuData(data);
-      setLoading(false);
-      setPayState("payu");
+      submitToPayU(data.actionUrl, data.params);
     } catch (err) {
       const message =
         err instanceof Error
@@ -807,17 +899,27 @@ export default function Home() {
         body: JSON.stringify({
           ...formData,
           customerId: activeId,
+          nominationId: activeId,
+          firstname: formData.fullName.trim(),
+          productinfo: "Udhyam Excellence Award 2027 Award Kit",
           amount: 3499,
           stage: "kit_3499",
         }),
       });
 
       const data = await res.json();
-      if (res.ok && !data.error) {
-        setPayuData(data);
+      if (!res.ok || data.error || !data.actionUrl || !data.params) {
+        alert(
+          data.error ||
+            "Unable to load the payment gateway. Please try again."
+        );
+        setLoading(false);
+        setPayState("kit_payment");
+        return;
       }
-      setLoading(false);
-      setPayState("payu");
+
+      setPayuData(data);
+      submitToPayU(data.actionUrl, data.params);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Please try again.";
@@ -2221,7 +2323,7 @@ export default function Home() {
                 >
                   <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
                     <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
-                      1. Nomination Verification &amp; Award Programme
+1. Nomination Verification &amp; Award Programme
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                       <div>
@@ -2275,7 +2377,7 @@ export default function Home() {
 
                   <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
                     <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
-                      2. Professional Profile &amp; Eligibility
+2. Professional Profile &amp; Eligibility
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                       <div>
@@ -2371,7 +2473,7 @@ export default function Home() {
 
                   <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
                     <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
-                      3. Courier Delivery Address
+3. Courier Delivery Address
                     </div>
 
                     <div className="bg-sky-50/90 border border-sky-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
@@ -2511,7 +2613,7 @@ export default function Home() {
 
                   <div className="bg-slate-50/90 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2">
                     <div className="text-[9.5px] font-bold uppercase tracking-wider text-amber-700">
-                      4. Applicant Declaration
+4. Applicant Declaration
                     </div>
                     <p className="text-[9.5px] sm:text-[10.5px] text-slate-600 leading-relaxed">
                       I confirm that the information provided is accurate and may
@@ -3799,7 +3901,7 @@ export default function Home() {
         </div>
       </footer>
 
-  {activePolicy && policyModalTab && (
+      {activePolicy && policyModalTab && (
         <div
           className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/75 p-2 sm:items-center sm:p-5 backdrop-blur-sm"
           onMouseDown={(event) => {
@@ -3910,6 +4012,7 @@ export default function Home() {
           </div>
         </div>
       )}
+
       {/* 17. FLOATING SUPPORT BUTTONS */}
       <div className="fixed bottom-4 sm:bottom-6 right-3 sm:right-6 flex flex-col gap-2 sm:gap-2.5 z-30">
         <a

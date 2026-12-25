@@ -1,46 +1,59 @@
-import { NextResponse } from "next/server";
 import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
-    const { fullName, email, phone } = await req.json();
+    const body = await req.json();
+    const { nominationId, amount, firstname, email, phone, productinfo } = body;
 
-    // PayU Official Sandbox Test Credentials
-    const key = "gtKFFx";
-    const salt = "4R38Ivwiv57FwVpsgOvTXBdLE4tHUXFW";
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+    const key = process.env.PAYU_MERCHANT_KEY;
+    const salt = process.env.PAYU_MERCHANT_SALT;
+    const actionUrl = process.env.PAYU_BASE_URL || "https://test.payu.in/_payment";
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://msme-blue-one.vercel.app";
 
-    const txnid = `TXN_${Date.now()}`;
-    const amount = "499.00";
-    const productinfo = "MSME Nomination Fee";
-    
-    // First name aur contact details ka exact matching
-    const firstname = (fullName || "Applicant").trim().split(" ")[0];
-    const userEmail = (email || "").trim();
-    const userPhone = (phone || "").trim();
+    if (!key || !salt) {
+      return NextResponse.json(
+        { error: "PAYU_MERCHANT_KEY or PAYU_MERCHANT_SALT missing on server" },
+        { status: 500 }
+      );
+    }
 
-    // PayU Mandatory Hash Sequence:
-    // sha512(key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||SALT)
-    const hashString = `${key}|${txnid}|${amount}|${productinfo}|${firstname}|${userEmail}|||||||||||${salt}`;
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return NextResponse.json({ error: "Invalid payment amount" }, { status: 400 });
+    }
+
+    const udf1 = String(nominationId || "nomination");
+    const txnid = `MSME_${udf1}_${Date.now()}`;
+    const cleanAmount = numericAmount.toFixed(2);
+    const cleanProduct = String(productinfo || "Udhyam Excellence Award Nomination");
+    const cleanName = String(firstname || "Applicant").trim();
+    const cleanEmail = String(email || "applicant@example.com").trim();
+    const cleanPhone = String(phone || "9999999999").trim();
+
+    // PayU SHA-512 formula: key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||SALT
+    const hashString = `${key}|${txnid}|${cleanAmount}|${cleanProduct}|${cleanName}|${cleanEmail}|${udf1}||||||||||${salt}`;
     const hash = crypto.createHash("sha512").update(hashString).digest("hex");
 
+    const callbackUrl = `${siteUrl}/api/payu/payu-callback`;
+
     return NextResponse.json({
-      key,
-      txnid,
-      amount,
-      productinfo,
-      firstname,
-      email: userEmail,
-      phone: userPhone,
-      surl: `${baseUrl}/api/payu-callback`,
-      furl: `${baseUrl}/api/payu-callback`,
-      hash,
-      action: "https://test.payu.in/_payment",
+      actionUrl,
+      params: {
+        key,
+        txnid,
+        amount: cleanAmount,
+        productinfo: cleanProduct,
+        firstname: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        udf1,
+        surl: callbackUrl,
+        furl: callbackUrl,
+        hash,
+      },
     });
-  } catch (error) {
-    return NextResponse.json(
-      { error: "Hash generate karne mein samasya aayi." },
-      { status: 500 }
-    );
+  } catch {
+    return NextResponse.json({ error: "Failed to initiate PayU payment" }, { status: 500 });
   }
 }

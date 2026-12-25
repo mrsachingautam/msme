@@ -1,41 +1,50 @@
-import { NextResponse } from "next/server";
 import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function POST(req: Request) {
-  try {
-    const { fullName, email, phone } = await req.json();
+export async function POST(req: NextRequest) {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://msme-blue-one.vercel.app";
+  const salt = process.env.PAYU_MERCHANT_SALT;
 
-    const key = process.env.PAYU_MERCHANT_KEY || "gtKFFx";
-    const salt = process.env.PAYU_MERCHANT_SALT || "eCwWELxi";
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+  if (!salt) {
+    return NextResponse.redirect(`${siteUrl}/?payment=error`, 303);
+  }
 
-    const txnid = `TXN_${Date.now()}`;
-    const amount = "499.00";
-    const productinfo = "MSME Nomination Fee";
-    const firstname = (fullName || "Applicant").trim().split(" ")[0];
+  const formData = await req.formData();
+  const data: Record<string, string> = {};
+  formData.forEach((value, key) => {
+    data[key] = String(value);
+  });
 
-    // PayU SHA-512 Hash Formula
-    const hashString = `${key}|${txnid}|${amount}|${productinfo}|${firstname}|${email}|||||||||||${salt}`;
-    const hash = crypto.createHash("sha512").update(hashString).digest("hex");
+  const {
+    key = "",
+    txnid = "",
+    amount = "",
+    productinfo = "",
+    firstname = "",
+    email = "",
+    status = "",
+    udf1 = "",
+    hash = "",
+    additionalCharges = "",
+  } = data;
 
-    return NextResponse.json({
-      key,
-      txnid,
-      amount,
-      productinfo,
-      firstname,
-      email,
-      phone,
-      surl: `${baseUrl}/api/payu-callback`,
-      furl: `${baseUrl}/api/payu-callback`,
-      hash,
-      // Official PayU Sandbox Test URL
-      action: "https://test.payu.in/_payment",
-    });
-  } catch (error) {
-    return NextResponse.json(
-      { error: "Hash generate karne mein samasya aayi." },
-      { status: 500 }
+  // PayU Reverse Hash: SALT|status||||||||||udf1|email|firstname|productinfo|amount|txnid|key
+  const baseReverse = `${salt}|${status}||||||||||${udf1}|${email}|${firstname}|${productinfo}|${amount}|${txnid}|${key}`;
+  const reverseString = additionalCharges ? `${additionalCharges}|${baseReverse}` : baseReverse;
+  const calculatedHash = crypto.createHash("sha512").update(reverseString).digest("hex");
+
+  const isHashValid =
+    hash.length > 0 && calculatedHash.toLowerCase() === hash.toLowerCase();
+
+  if (isHashValid && status === "success") {
+    return NextResponse.redirect(
+      `${siteUrl}/?payment=success&txnid=${encodeURIComponent(txnid)}&id=${encodeURIComponent(udf1)}`,
+      303
     );
   }
+
+  return NextResponse.redirect(
+    `${siteUrl}/?payment=failed&txnid=${encodeURIComponent(txnid)}&id=${encodeURIComponent(udf1)}`,
+    303
+  );
 }
