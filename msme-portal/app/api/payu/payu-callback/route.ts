@@ -1,13 +1,15 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import crypto from "crypto";
 
 export async function POST(req: NextRequest) {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://msme-blue-one.vercel.app";
-  const salt = process.env.PAYU_MERCHANT_SALT;
+  const siteUrl = (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_BASE_URL ||
+    "https://msme-blue-one.vercel.app"
+  ).replace(/\/+$/, "");
 
-  if (!salt) {
-    return NextResponse.redirect(`${siteUrl}/?payment=error`, 303);
-  }
+  const salt =
+    process.env.PAYU_MERCHANT_SALT || "4R38Ivwiv57FwVpsgOvTXBdLE4tHUXFW";
 
   const formData = await req.formData();
   const data: Record<string, string> = {};
@@ -24,27 +26,30 @@ export async function POST(req: NextRequest) {
     email = "",
     status = "",
     udf1 = "",
+    udf2 = "",
     hash = "",
     additionalCharges = "",
   } = data;
 
-  // PayU Reverse Hash: SALT|status||||||||||udf1|email|firstname|productinfo|amount|txnid|key
-  const baseReverse = `${salt}|${status}||||||||||${udf1}|${email}|${firstname}|${productinfo}|${amount}|${txnid}|${key}`;
-  const reverseString = additionalCharges ? `${additionalCharges}|${baseReverse}` : baseReverse;
-  const calculatedHash = crypto.createHash("sha512").update(reverseString).digest("hex");
+  const baseReverse = `${salt}|${status}|||||||||${udf2}|${udf1}|${email}|${firstname}|${productinfo}|${amount}|${txnid}|${key}`;
+  const reverseString = additionalCharges
+    ? `${additionalCharges}|${baseReverse}`
+    : baseReverse;
 
-  const isHashValid =
+  const calculatedHash = crypto
+    .createHash("sha512")
+    .update(reverseString)
+    .digest("hex");
+
+  const isValid =
     hash.length > 0 && calculatedHash.toLowerCase() === hash.toLowerCase();
 
-  if (isHashValid && status === "success") {
-    return NextResponse.redirect(
-      `${siteUrl}/?payment=success&txnid=${encodeURIComponent(txnid)}&id=${encodeURIComponent(udf1)}`,
-      303
-    );
-  }
+  const target = isValid && status === "success" ? "success" : "failed";
 
   return NextResponse.redirect(
-    `${siteUrl}/?payment=failed&txnid=${encodeURIComponent(txnid)}&id=${encodeURIComponent(udf1)}`,
+    `${siteUrl}/?payment=${target}&txnid=${encodeURIComponent(
+      txnid
+    )}&id=${encodeURIComponent(udf1)}&stage=${encodeURIComponent(udf2)}`,
     303
   );
 }
