@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
   const siteUrl = (
@@ -8,8 +8,13 @@ export async function POST(req: NextRequest) {
     "https://msme-blue-one.vercel.app"
   ).replace(/\/+$/, "");
 
-  const salt =
-    process.env.PAYU_MERCHANT_SALT || "4R38Ivwiv57FwVpsgOvTXBdLE4tHUXFW";
+  const salt = process.env.PAYU_MERCHANT_SALT?.trim();
+  if (!salt) {
+    return NextResponse.json(
+      { error: "PAYU_MERCHANT_SALT missing on server" },
+      { status: 500 }
+    );
+  }
 
   const formData = await req.formData();
   const data: Record<string, string> = {};
@@ -42,7 +47,8 @@ export async function POST(req: NextRequest) {
     .digest("hex");
 
   const isValid =
-    hash.length > 0 && calculatedHash.toLowerCase() === hash.toLowerCase();
+    hash.length > 0 &&
+    calculatedHash.toLowerCase() === hash.trim().toLowerCase();
 
   const target = isValid && status === "success" ? "success" : "failed";
 
