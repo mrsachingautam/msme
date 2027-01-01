@@ -29,20 +29,21 @@ import {
 } from "lucide-react";
 
 const AWARD_CATEGORIES = [
-  "Udhyam Excellence Award",
-  "MSME Growth Icon Award",
-  "Women Enterprise Leader Award",
-  "Healthcare & Doctor Pride Award",
-  "Education & EdTech Impact Award",
-  "Startup Innovation Award",
-  "Astrology & Spiritual Icon Award",
-  "40 Under 40 Achievers Award",
-  "Corporate & Industry Leader Award",
-  "India Rising Star Award",
-  "Entrepreneur of the Year Award",
-  "AI & Emerging Tech Pioneer Award",
-  "Hospitality & Culinary Excellence Award",
-  "Digital Creator & Media Award",
+  "Prestige Business Icon Awards",
+  "UDHYAM EXCELLENCE AWARDS",
+  "Prestige Doctor Awards",
+  "Healthcare Excellence Awards",
+  "Nursing Excellence Awards",
+  "Prestige Women Award",
+  "Prestige Entrepreneur Awards",
+  "Prestige Startup Award",
+  "Content Creators Awards",
+  "NGO Excellence Awards",
+  "Prestige Chef Awards",
+  "Prestige Restaurant Awards",
+  "Astrology Excellence Awards",
+  "Innovative Education Awards",
+  "Literary Excellence Awards",
   "Other",
 ];
 
@@ -105,8 +106,8 @@ const POLICY_CONTENT: Record<
     title: "Refund Policy",
     items: [
       {
-        heading: "Nomination Fee",
-        body: "The ₹499 nomination and review fee is non-refundable once submitted and processed; for verified duplicate charges caused by a technical error, the excess amount is refunded after verifying your Nomination ID and Transaction ID.",
+        heading: "Important Refund Condition",
+        body: "If an applicant is found eligible after evaluation, the ₹499 nomination and review fee remains non-refundable; eligibility does not qualify for a refund. Verified duplicate charges caused by a technical error may be refunded after verifying your Nomination ID and Transaction ID. The optional ₹3,499 Award Kit & Recognition Package is separate and follows the cancellation terms below.",
       },
       {
         heading: "Award Kit Cancellation",
@@ -212,7 +213,13 @@ function submitToPayU(actionUrl: string, params: Record<string, string>) {
   form.submit();
 }
 
-function UdhyamBrandBadge({ compact = false }: { compact?: boolean }) {
+function UdhyamBrandBadge({
+  compact = false,
+  tagline = "PRESTIGE EXCELLENCE FORUM",
+}: {
+  compact?: boolean;
+  tagline?: string;
+}) {
   return (
     <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
       <div
@@ -220,18 +227,14 @@ function UdhyamBrandBadge({ compact = false }: { compact?: boolean }) {
           compact ? "h-9 w-9" : "h-10 w-10 sm:h-12 sm:w-12"
         }`}
       >
-        <span className="pointer-events-none absolute -left-0.5 top-1/2 -translate-y-1/2 text-[11px] text-[#e5b84b]/85 select-none">
-          🌿
-        </span>
-        <Trophy
-          className={
-            compact
-              ? "h-4 w-4 text-[#f5c451]"
-              : "h-5 w-5 sm:h-6 sm:w-6 text-[#f5c451]"
-          }
-        />
-        <span className="pointer-events-none absolute -right-0.5 top-1/2 -translate-y-1/2 text-[11px] text-[#e5b84b]/85 select-none">
-          🌿
+        <span
+          className={`font-black leading-none tracking-[0.04em] ${
+            compact ? "text-[11px]" : "text-[13px] sm:text-base"
+          }`}
+        >
+          <span className="text-[#ff9933]">U</span>
+          <span className="text-white">E</span>
+          <span className="text-[#138808]">A</span>
         </span>
       </div>
       <div className="min-w-0">
@@ -256,7 +259,7 @@ function UdhyamBrandBadge({ compact = false }: { compact?: boolean }) {
             compact ? "text-[7px]" : "text-[7.5px] sm:text-[10px]"
           }`}
         >
-          INDEPENDENT PLATFORM
+          {tagline}
         </span>
       </div>
     </div>
@@ -1225,27 +1228,27 @@ export default function Home() {
 
   const carouselPosters = [
     {
-      img: "/Photo/Recognising-2026.png",
+      img: "/Campaign/Campaign1-150kb.jpeg",
       title: "Recognising India's Business Heroes",
       badge: "Ceremony Presentation",
     },
     {
-      img: "/Photo/India's-2026.png",
+      img: "/Campaign/Campaign2-150kb.jpeg",
       title: "India's MSMEs Deserve Recognition",
       badge: "Gold Trophy Plaque",
     },
     {
-      img: "/Photo/Celebrate-2026.png",
+      img: "/Campaign/Campaign3-155kb.jpeg",
       title: "Celebrate Your Enterprise Journey",
       badge: "National Stage",
     },
     {
-      img: "/Photo/Your Business-2026.png",
+      img: "/Campaign/Campaign4-155kb (1).jpeg",
       title: "Your Business Deserves Recognition",
       badge: "Framed Memento",
     },
     {
-      img: "/Photo/Excellence-2026.png",
+      img: "/Campaign/Campaign5-150kb.jpeg",
       title: "Excellence in Enterprise & Innovation",
       badge: "Verified Dispatch",
     },
@@ -1274,6 +1277,27 @@ export default function Home() {
         }
         .announcement-copy--duplicate {
           display: block;
+        }
+        .industry-marquee-track {
+          display: flex;
+          width: max-content;
+          animation: industryMarquee 32s linear infinite;
+        }
+        .industry-marquee-track--values {
+          animation-duration: 26s;
+        }
+        @keyframes industryMarquee {
+          from {
+            transform: translateX(0);
+          }
+          to {
+            transform: translateX(-50%);
+          }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .industry-marquee-track {
+            animation: none;
+          }
         }
         @keyframes announcementMarquee {
           from {
@@ -1537,26 +1561,26 @@ export default function Home() {
       `}</style>
 
       {/* 1. AWARDS ANNOUNCEMENT BAR */}
-      <div className="overflow-hidden border-b border-amber-400/30 bg-gradient-to-r from-[#071329] via-[#132642] to-[#2a2112] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#e6d7b0] shadow-xs sm:text-xs">
+      <div className="overflow-hidden border-b border-amber-400/30 bg-gradient-to-r from-[#071329] via-[#132642] to-[#2a2112] px-3 py-2 text-[10px] font-bold tracking-[0.12em] text-[#e6d7b0] shadow-xs sm:text-xs">
         <div className="announcement-track">
           <p className="announcement-copy">
             <span className="bg-gradient-to-b from-[#fff0b3] via-[#e6b33c] to-[#a97517] bg-clip-text font-black text-transparent">
-              UDHYAM
+              Recognizing Excellence.
             </span>{" "}
-            <span className="text-white">EXCELLENCE AWARD 2027</span>{" "}
-            <span className="mx-1.5 text-[#e6b33c]/75">•</span> INDEPENDENT
-            PLATFORM
+            <span className="text-white">
+              Honoring Achievements across India.
+            </span>
           </p>
           <p
             aria-hidden="true"
             className="announcement-copy announcement-copy--duplicate"
           >
             <span className="bg-gradient-to-b from-[#fff0b3] via-[#e6b33c] to-[#a97517] bg-clip-text font-black text-transparent">
-              UDHYAM
+              Recognizing Excellence.
             </span>{" "}
-            <span className="text-white">EXCELLENCE AWARD 2027</span>{" "}
-            <span className="mx-1.5 text-[#e6b33c]/75">•</span> INDEPENDENT
-            PLATFORM
+            <span className="text-white">
+              Honoring Achievements across India.
+            </span>
           </p>
         </div>
       </div>
@@ -1698,7 +1722,7 @@ export default function Home() {
               >
                 Call: 07971900008
               </a>
-              <span className="text-amber-300/80">Independent Platform</span>
+              <span className="text-amber-300/80">PRESTIGE EXCELLENCE FORUM</span>
             </div>
           </div>
         </div>
@@ -1707,7 +1731,7 @@ export default function Home() {
       {/* 3. IMAGE-LED HERO */}
       <section className="relative isolate overflow-hidden bg-[#071329] text-white sm:min-h-[620px]">
         <Image
-          src="/Photo/AUTHENTIC-2.png"
+          src="/Photo/Desctop-200kb.jpeg"
           alt="Business owners holding their recognition award"
           fill
           priority
@@ -1719,7 +1743,7 @@ export default function Home() {
 
         <div className="relative h-[340px] overflow-hidden sm:hidden">
           <Image
-            src="/Photo/AUTHENTIC-2.png"
+            src="/Photo/phone-view2-200kb.jpeg"
             alt="Award winners at a recognition ceremony"
             fill
             priority
@@ -1737,7 +1761,7 @@ export default function Home() {
           <div className="max-w-2xl">
             <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300 sm:text-xs">
               <Sparkles className="h-3.5 w-3.5" />
-              UDHYAM EXCELLENCE AWARD 2027 • INDEPENDENT PLATFORM
+              UDHYAM EXCELLENCE AWARD 2027
             </div>
             <h1 className="max-w-xl font-serif text-4xl font-bold leading-[1.04] tracking-tight text-white sm:text-6xl lg:text-7xl">
               Celebrating the people behind India’s growing businesses.
@@ -1781,25 +1805,40 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 4. PROCESS SUMMARY STRIP */}
-      <div className="relative z-10 border-b border-slate-200 bg-white py-3.5 sm:py-4">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-3 px-4 sm:grid-cols-4 sm:gap-6">
-          {[
-            { number: "01", label: "Easy payment" },
-            { number: "02", label: "Complete profile" },
-            { number: "03", label: "Eligibility status" },
-            { number: "04", label: "Pay ₹3,499 kit" },
-          ].map((step) => (
-            <div
-              key={step.number}
-              className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 sm:text-sm"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-100 text-[10px] font-black text-amber-800">
-                {step.number}
-              </span>
-              <span>{step.label}</span>
-            </div>
-          ))}
+      {/* 4. INDUSTRY AND VALUES MARQUEE */}
+      <div className="relative z-10 overflow-hidden border-y border-amber-400/20 bg-[#071329] py-3 text-amber-100 sm:py-4">
+        <div
+          aria-label="Industries served"
+          className="overflow-hidden whitespace-nowrap"
+        >
+          <div className="industry-marquee-track">
+            {[0, 1].map((copy) => (
+              <div
+                key={copy}
+                aria-hidden={copy === 1}
+                className="flex shrink-0 items-center gap-5 px-3 text-[10px] font-extrabold tracking-[0.16em] sm:gap-8 sm:px-5 sm:text-xs sm:tracking-[0.2em]"
+              >
+                {[
+                  "MANUFACTURING",
+                  "TECHNOLOGY",
+                  "RETAIL",
+                  "EXPORTS",
+                  "SERVICES",
+                  "D2C",
+                  "TEXTILES",
+                  "FOOD",
+                  "LOGISTICS",
+                ].map((industry) => (
+                  <span key={industry} className="flex items-center gap-5 sm:gap-8">
+                    {industry}
+                    <span aria-hidden="true" className="text-amber-400">
+                      ✦
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1807,7 +1846,7 @@ export default function Home() {
       <section className="bg-[#fafaf9] px-2 py-4 text-white sm:px-0 sm:py-0">
         <div className="relative isolate mx-auto min-h-[400px] overflow-hidden rounded-[28px] bg-[#071329] px-3 pb-12 pt-16 sm:min-h-[480px] sm:rounded-none sm:px-6 sm:pb-16 sm:pt-24">
           <Image
-            src="/Photo/AUTHENTIC-3.png"
+            src="/Photo/Recognition1.jpeg"
             alt=""
             fill
             sizes="(max-width: 640px) 100vw, 1280px"
@@ -1871,6 +1910,37 @@ export default function Home() {
         </div>
       </section>
 
+      <div className="relative z-10 overflow-hidden border-y border-amber-400/20 bg-[#071329] py-3 sm:py-4">
+        <div
+          aria-label="Business growth, leadership, innovation, and entrepreneurship"
+          className="overflow-hidden whitespace-nowrap"
+        >
+          <div className="industry-marquee-track industry-marquee-track--values">
+            {[0, 1].map((copy) => (
+              <div
+                key={copy}
+                aria-hidden={copy === 1}
+                className="flex shrink-0 items-center gap-5 px-3 text-[9px] font-bold tracking-[0.18em] text-amber-300 sm:gap-8 sm:px-5 sm:text-[11px] sm:tracking-[0.22em]"
+              >
+                {[
+                  "BUSINESS GROWTH",
+                  "LEADERSHIP",
+                  "INNOVATION",
+                  "ENTREPRENEURSHIP",
+                ].map((value) => (
+                  <span key={value} className="flex items-center gap-5 sm:gap-8">
+                    {value}
+                    <span aria-hidden="true" className="text-white/70">
+                      ✦
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* 6. MSME DAY BANNER CARD */}
       <section className="mx-auto max-w-7xl px-3 py-6 sm:px-4 sm:py-12">
         <div className="msme-day-banner flex flex-col items-center justify-between gap-4 rounded-2xl border p-4 sm:flex-row sm:gap-6 sm:rounded-[20px] sm:p-10">
@@ -1882,9 +1952,6 @@ export default function Home() {
               </span>
             </div>
             <div>
-              <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-amber-700 sm:text-xs">
-                World Micro, Small &amp; Medium Enterprises (MSME) Day
-              </span>
               <h2 className="mb-1 font-serif text-lg font-bold leading-snug text-slate-900 sm:mb-2 sm:text-3xl">
                 Honoring the businesses that move India forward.
               </h2>
@@ -1909,7 +1976,7 @@ export default function Home() {
         <div className="mx-auto grid max-w-7xl items-center gap-8 lg:grid-cols-2 lg:gap-16">
           <div className="relative mx-auto grid h-[310px] w-full max-w-[500px] grid-cols-2 items-center justify-items-center sm:h-[390px]">
             <Image
-              src="/Photo/Celebrating Enterprise.png"
+              src="/Circule/cercule-1-150kb.jpeg"
               alt="Business team celebrating an award"
               width={224}
               height={224}
@@ -1917,7 +1984,7 @@ export default function Home() {
               className="h-40 w-40 rounded-full border-4 border-white object-cover shadow-xl sm:h-56 sm:w-56"
             />
             <Image
-              src="/Photo/Recognition Showcase.png"
+              src="/Circule/cercule-2-150kb.jpeg"
               alt="Recognition trophy on display"
               width={160}
               height={160}
@@ -1925,7 +1992,7 @@ export default function Home() {
               className="-ml-8 mt-8 h-28 w-28 rounded-full border-4 border-white object-cover shadow-xl sm:-ml-12 sm:h-40 sm:w-40"
             />
             <Image
-              src="/Photo/AUTHENTIC-2.png"
+              src="/Circule/cercule-3-150kb.jpeg"
               alt="Entrepreneurs holding their award"
               width={160}
               height={160}
@@ -1933,7 +2000,7 @@ export default function Home() {
               className="ml-3 -mt-7 h-28 w-28 rounded-full border-4 border-white object-cover shadow-xl sm:h-40 sm:w-40"
             />
             <Image
-              src="/Photo/award-kit-02.webp"
+              src="/Circule/cercule-4-150kb.jpeg"
               alt="Award trophy and certificate set"
               width={208}
               height={208}
@@ -2132,38 +2199,9 @@ export default function Home() {
                     Complete business details {payState === "form2" ? "(Active)" : ""}
                   </span>
                 </div>
-                <div
-                  className={`flex items-center gap-2 ${
-                    payState === "kit_payment"
-                      ? "text-amber-300 font-bold"
-                      : payState === "completed" || kitCompleted
-                      ? "text-emerald-400 font-semibold"
-                      : "text-slate-400"
-                  }`}
-                >
-                  <span
-                    className={`w-4 h-4 rounded-full flex items-center justify-center font-bold text-[8.5px] ${
-                      payState === "completed" || kitCompleted
-                        ? "bg-emerald-500 text-white"
-                        : payState === "kit_payment"
-                        ? "bg-amber-500 text-slate-950"
-                        : "bg-slate-800 text-slate-400"
-                    }`}
-                  >
-                    {payState === "completed" || kitCompleted ? "✓" : "4"}
-                  </span>
-                  <span>
-                    Pay ₹3,499 Award Kit{" "}
-                    {payState === "kit_payment" ? "(Active)" : ""}
-                  </span>
-                </div>
               </div>
             </div>
 
-            <div className="mt-4 sm:mt-8 pt-3 sm:pt-6 border-t border-slate-800 text-[9px] sm:text-[11px] text-amber-200/90 font-light leading-relaxed">
-              Transparent Pricing: Step 1 nomination fee is ₹499, and Step 4 Award
-              Kit &amp; Recognition Package is ₹3,499.
-            </div>
           </div>
 
           <div
@@ -2257,8 +2295,8 @@ export default function Home() {
                       className="text-[9px] sm:text-[11px] text-slate-500 leading-snug cursor-pointer select-none"
                     >
                       I understand that the ₹499 fee covers application submission
-                      and initial profile review. The Award Kit &amp; Recognition
-                      Package is ₹3,499 in Step 4.
+                      and initial profile review. Nomination does not guarantee
+                      selection. The optional Award Kit is separate.
                     </label>
                   </div>
 
@@ -3262,7 +3300,7 @@ export default function Home() {
                 title: "Nomination Review Desk",
                 description:
                   "Business details and preliminary records are systematically indexed for council verification.",
-                image: "/Photo/Nomination.png",
+                image: "/Workflow/Nomination Review Desk1.jpeg",
                 alt: "Business team reviewing nomination documents and records",
               },
               {
@@ -3270,7 +3308,7 @@ export default function Home() {
                 title: "Profile Review Workflow",
                 description:
                   "Submitted operational metrics are organized for final panel eligibility scoring.",
-                image: "/Photo/Profile Review-2026.png",
+                image: "/Workflow/Profile Review Workflow1.jpeg",
                 alt: "Review team assessing a business profile",
               },
               {
@@ -3278,7 +3316,7 @@ export default function Home() {
                 title: "Award Kit Preparation",
                 description:
                   "Confirmed award kits move to certificate authentication, custom packaging, and dispatch.",
-                image: "/Photo/Award Kit Preparation-2026.png",
+                image: "/Workflow/Award Kit Preparation1.jpeg",
                 alt: "Team preparing an award kit and certificates for dispatch",
               },
               {
@@ -3286,7 +3324,7 @@ export default function Home() {
                 title: "Recognition Kit Preview",
                 description:
                   "A premium ensemble of bespoke gold trophy, framed certificate, medal, and digital assets.",
-                image: "/Photo/Recognition Kit-2026.png",
+                image: "/Workflow/Recognition Kit Preview1.jpeg",
                 alt: "Trophy, medal, and framed certificate in a recognition kit",
               },
               {
@@ -3294,7 +3332,7 @@ export default function Home() {
                 title: "Recognition Showcase",
                 description:
                   "Distinguished awards crafted for office display, brand credibility, and client trust.",
-                image: "/Photo/Recognition Showcase.png",
+                image: "/Workflow/Recognition Showcase1.jpeg",
                 alt: "Recognition award kit displayed in a showcase",
               },
               {
@@ -3302,7 +3340,7 @@ export default function Home() {
                 title: "Celebrating Enterprise Achievement",
                 description:
                   "An enduring physical milestone honoring founders, business leadership, and growing teams.",
-                image: "/Photo/Celebrate-2026.png",
+                image: "/Workflow/Celebrating Enterprise Achievement1.jpeg",
                 alt: "Entrepreneur celebrating an award on stage",
               },
             ].map((stage, index) => (
@@ -3406,6 +3444,11 @@ export default function Home() {
                 desc: "Udyam or GST information, if you wish to provide it.",
               },
               {
+                icon: CreditCard,
+                title: "Confirm award kit",
+                desc: "Eligible nominees may pay ₹3,499 to confirm the complete recognition package.",
+              },
+              {
                 icon: Sparkles,
                 title: "Journey & achievements",
                 desc: "A short professional journey and significant milestones.",
@@ -3448,7 +3491,7 @@ export default function Home() {
           <div className="lg:col-span-5 relative group">
             <div className="glow-card h-60 sm:h-96 w-full rounded-xl sm:rounded-2xl overflow-hidden shadow-xl sm:shadow-2xl border border-slate-200 bg-slate-950 relative">
               <img
-                src="/Photo/award-kit-02.webp"
+                src="/Photo/COMPLETE1.jpeg"
                 alt="Award Kit showcase"
                 className="w-full h-full object-cover brightness-95 group-hover:scale-105 transition-transform duration-700"
               />
@@ -3502,11 +3545,6 @@ export default function Home() {
                   icon: BadgeCheck,
                   title: "Digital Winner Badge",
                   desc: "For enterprise website, corporate email signature, and social profiles.",
-                },
-                {
-                  icon: Globe,
-                  title: "Online Winner Listing",
-                  desc: "Permanent searchable recognition record hosted on the platform portal.",
                 },
                 {
                   icon: Layers,
@@ -3806,7 +3844,7 @@ export default function Home() {
       <footer className="bg-[#050e1f] text-slate-400 pt-8 sm:pt-16 pb-8 sm:pb-12 px-3 sm:px-4 border-t border-slate-800 text-xs">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-10 pb-6 sm:pb-12 border-b border-slate-800/80">
           <div className="md:col-span-5 space-y-2 sm:space-y-4">
-            <UdhyamBrandBadge />
+            <UdhyamBrandBadge tagline="INDEPENDENT PLATFORM" />
             <p className="text-[10px] sm:text-xs text-slate-400 leading-relaxed font-light max-w-sm">
               Built for MSMEs, entrepreneurs, and growing businesses seeking a
               premium, transparent recognition experience.
