@@ -25,6 +25,10 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 
+.public-home :is(h1, h2) {
+  font-family: var(--font-playfair-display), serif;
+}
+
 @media print {
   @page {
     margin: 14mm;

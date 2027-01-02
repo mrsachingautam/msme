@@ -3,13 +3,17 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { 
   collection, 
+  getDocs,
+  limit,
   onSnapshot, 
   doc, 
   deleteDoc, 
   updateDoc,
   query, 
-  orderBy 
+  orderBy,
+  startAfter,
 } from "firebase/firestore";
+import type { QueryDocumentSnapshot } from "firebase/firestore";
 import { 
   signInWithEmailAndPassword, 
   onAuthStateChanged, 
@@ -19,6 +23,7 @@ import {
 import { db, auth } from "@/lib/firebase";
 
 const GOOGLE_FORM_URL = "https://forms.gle/iA5uoU9SoeoA5LiB6";
+const NOMINATION_PAGE_SIZE = 50;
 
 const AWARD_CATEGORIES = [
   "Doctor’s Pride Award",
@@ -240,6 +245,12 @@ export default function AdminDashboard() {
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
 
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [lastLeadDoc, setLastLeadDoc] =
+    useState<QueryDocumentSnapshot | null>(null);
+  const [hasMoreLeads, setHasMoreLeads] = useState(false);
+  const [loadingLeads, setLoadingLeads] = useState(false);
+  const [loadingMoreLeads, setLoadingMoreLeads] = useState(false);
+  const [leadLoadError, setLeadLoadError] = useState("");
 
   const [searchInput, setSearchInput] = useState<string>("");
   const [statusInput, setStatusInput] = useState<string>("all");
@@ -257,8 +268,6 @@ export default function AdminDashboard() {
   const [isEditingLead, setIsEditingLead] = useState<boolean>(false);
   const [editForm, setEditForm] = useState<Lead | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
-
-  const [copiedGoogleForm, setCopiedGoogleForm] = useState<boolean>(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState<string>("");
@@ -282,6 +291,16 @@ export default function AdminDashboard() {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
+      if (currentUser) {
+        setLoadingLeads(true);
+        setLeadLoadError("");
+      } else {
+        setLeads([]);
+        setLastLeadDoc(null);
+        setHasMoreLeads(false);
+        setLoadingLeads(false);
+        setLoadingMoreLeads(false);
+      }
     });
     return () => unsubscribe();
   }, []);
@@ -309,20 +328,70 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     if (!user) return;
-    try {
-      const q = query(collection(db, "nominations"), orderBy("createdAt", "desc"));
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const data = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Lead[];
-        setLeads(data);
-      });
-      return () => unsubscribe();
-    } catch (e) {
-      console.error(e);
-    }
+
+    const q = query(
+      collection(db, "nominations"),
+      orderBy("createdAt", "desc"),
+      limit(NOMINATION_PAGE_SIZE)
+    );
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+      })) as Lead[];
+      const recentIds = new Set(data.map((lead) => lead.id));
+      setLeads((current) => [
+        ...data,
+        ...current.filter((lead) => !recentIds.has(lead.id)),
+      ]);
+      setLastLeadDoc(
+        (current) => current ?? snapshot.docs[snapshot.docs.length - 1] ?? null
+      );
+      setHasMoreLeads(snapshot.docs.length === NOMINATION_PAGE_SIZE);
+      setLoadingLeads(false);
+    }, (error) => {
+      console.error("Failed to load nominations", error);
+      setLeadLoadError("Unable to load nominations. Please try again.");
+      setLoadingLeads(false);
+    });
+    return () => unsubscribe();
   }, [user]);
+
+  const handleLoadMoreLeads = async () => {
+    if (!user || !lastLeadDoc || !hasMoreLeads || loadingMoreLeads) return;
+
+    setLoadingMoreLeads(true);
+    setLeadLoadError("");
+    try {
+      const nextQuery = query(
+        collection(db, "nominations"),
+        orderBy("createdAt", "desc"),
+        startAfter(lastLeadDoc),
+        limit(NOMINATION_PAGE_SIZE)
+      );
+      const snapshot = await getDocs(nextQuery);
+      const nextLeads = snapshot.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+      })) as Lead[];
+
+      setLeads((current) => {
+        const existingIds = new Set(current.map((lead) => lead.id));
+        return [
+          ...current,
+          ...nextLeads.filter((lead) => !existingIds.has(lead.id)),
+        ];
+      });
+      const lastDoc = snapshot.docs[snapshot.docs.length - 1];
+      if (lastDoc) setLastLeadDoc(lastDoc);
+      setHasMoreLeads(snapshot.docs.length === NOMINATION_PAGE_SIZE);
+    } catch (error) {
+      console.error("Failed to load older nominations", error);
+      setLeadLoadError("Unable to load older nominations. Please try again.");
+    } finally {
+      setLoadingMoreLeads(false);
+    }
+  };
 
   const handleApplyFilter = (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,7 +459,6 @@ export default function AdminDashboard() {
 
   const handleOpenDossier = (lead: Lead) => {
     setSelectedLead(lead);
-    setCopiedGoogleForm(false);
     setEditForm({
       ...lead,
       category: lead.category || "MSME Excellence Award",
@@ -473,12 +541,6 @@ export default function AdminDashboard() {
     } finally {
       setIsSavingEdit(false);
     }
-  };
-
-  const handleCopyGoogleForm = () => {
-    navigator.clipboard.writeText(GOOGLE_FORM_URL);
-    setCopiedGoogleForm(true);
-    setTimeout(() => setCopiedGoogleForm(false), 2000);
   };
 
   const confirmAndDeleteLead = async (e: React.FormEvent) => {
@@ -788,6 +850,9 @@ export default function AdminDashboard() {
                   <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                     Search, filter and manage all website applications, steps and payment transactions.
                   </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Search and export include loaded records only. Load older records to include them.
+                  </p>
                 </div>
 
                 <button
@@ -896,7 +961,9 @@ export default function AdminDashboard() {
                       {filteredLeads.length === 0 ? (
                         <tr>
                           <td colSpan={8} className="py-14 text-center text-slate-400 font-medium">
-                            No applications match your current filter.
+                            {loadingLeads
+                              ? "Loading applications..."
+                              : "No applications match your current filter."}
                           </td>
                         </tr>
                       ) : (
@@ -993,6 +1060,29 @@ export default function AdminDashboard() {
                   </table>
                 </div>
               </div>
+
+              <div className="flex flex-col items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 sm:flex-row">
+                <span>
+                  {loadingLeads
+                    ? "Loading recent applications..."
+                    : `${leads.length} applications loaded`}
+                </span>
+                {hasMoreLeads && (
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreLeads}
+                    disabled={loadingMoreLeads || loadingLeads}
+                    className="rounded-lg bg-[#0c1629] px-4 py-2 font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {loadingMoreLeads ? "Loading..." : "Load older applications"}
+                  </button>
+                )}
+              </div>
+              {leadLoadError && (
+                <p role="alert" className="text-xs font-medium text-red-600">
+                  {leadLoadError}
+                </p>
+              )}
             </>
           )}
 
@@ -1001,11 +1091,14 @@ export default function AdminDashboard() {
               <div>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">Dashboard Overview</h2>
                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Real-time summary of website nominations and collections.</p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Summary is based on the {leads.length} most recently loaded applications.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
-                  <span className="text-[11px] font-bold uppercase text-slate-400">Total Leads</span>
+                  <span className="text-[11px] font-bold uppercase text-slate-400">Loaded Leads</span>
                   <div className="text-2xl font-black text-slate-900 mt-1">{totalCount}</div>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs">
@@ -1117,7 +1210,6 @@ export default function AdminDashboard() {
       {/* CANDIDATE DOSSIER & ORDER MODAL ("Open" Button) */}
       {selectedLead && editForm && (() => {
         const statusInfo = getStatusInfo(selectedLead);
-        const showFormLinkFor499Paid = statusInfo.key === "paid_499";
 
         return (
           <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
@@ -1386,36 +1478,6 @@ export default function AdminDashboard() {
                       </div>
                     </div>
 
-                    {showFormLinkFor499Paid && (
-                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                          <p className="text-[10.5px] font-extrabold text-amber-900 uppercase">
-                            ₹499 Paid — Second Form Pending
-                          </p>
-                          <p className="text-[11px] font-mono text-amber-800 break-all mt-0.5">
-                            {GOOGLE_FORM_URL}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={handleCopyGoogleForm}
-                            className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
-                          >
-                            {copiedGoogleForm ? "Copied!" : "Copy Form Link"}
-                          </button>
-                          <a
-                            href={GOOGLE_FORM_URL}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-slate-800 font-bold text-[11px]"
-                          >
-                            Open ↗
-                          </a>
-                        </div>
-                      </div>
-                    )}
-
                     <div className="p-3.5 border border-slate-200/90 rounded-xl space-y-2 bg-slate-50/40">
                       <p className="font-extrabold text-[#0c1629] uppercase text-[10px] tracking-wider">
                         Payment &amp; Transaction Records
@@ -1538,15 +1600,6 @@ export default function AdminDashboard() {
                       </button>
                     </div>
 
-                    {showFormLinkFor499Paid && (
-                      <button
-                        type="button"
-                        onClick={handleCopyGoogleForm}
-                        className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-lg transition"
-                      >
-                        {copiedGoogleForm ? "Copied Form Link!" : "📋 Copy Google Form Link"}
-                      </button>
-                    )}
                   </div>
                 </>
               )}

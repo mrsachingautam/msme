@@ -25,7 +25,6 @@ import {
   Home as HomeIcon,
   Menu,
   X,
-  QrCode,
 } from "lucide-react";
 
 const AWARD_CATEGORIES = [
@@ -48,6 +47,69 @@ const AWARD_CATEGORIES = [
 ];
 
 type PolicyTab = "terms" | "privacy" | "refund";
+type RazorpayPaymentStage = "nomination_499" | "kit_3499";
+
+type RazorpayCheckoutResponse = {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+};
+
+type RazorpayCheckoutOptions = {
+  key: string;
+  amount: number;
+  currency: string;
+  order_id: string;
+  name: string;
+  description: string;
+  prefill: { name: string; email: string; contact: string };
+  notes: { nominationId: string; stage: RazorpayPaymentStage };
+  theme: { color: string };
+  handler: (response: RazorpayCheckoutResponse) => void;
+  modal: { ondismiss: () => void };
+};
+
+type RazorpayCheckoutInstance = {
+  open: () => void;
+  on: (
+    event: "payment.failed",
+    handler: (response: { error?: { description?: string } }) => void
+  ) => void;
+};
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayCheckoutInstance;
+  }
+}
+
+let razorpayScriptPromise: Promise<void> | null = null;
+
+function loadRazorpayCheckout(): Promise<void> {
+  if (window.Razorpay) return Promise.resolve();
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => {
+      if (window.Razorpay) {
+        resolve();
+      } else {
+        razorpayScriptPromise = null;
+        reject(new Error("Razorpay Checkout did not initialize."));
+      }
+    };
+    script.onerror = () => {
+      razorpayScriptPromise = null;
+      reject(new Error("Unable to load Razorpay Checkout."));
+    };
+    document.body.appendChild(script);
+  });
+
+  return razorpayScriptPromise;
+}
 
 const POLICY_CONTENT: Record<
   PolicyTab,
@@ -89,7 +151,7 @@ const POLICY_CONTENT: Record<
       },
       {
         heading: "Payments & Transaction Identifiers",
-        body: "Payment card or UPI credentials are handled on PayU’s hosted checkout and are not stored by this website; we retain only the Nomination ID, Transaction ID, payment status, and reconciliation data.",
+        body: "Payment card or UPI credentials are handled on Razorpay’s hosted checkout and are not stored by this website; we retain only the Nomination ID, Transaction ID, payment status, and reconciliation data.",
       },
       {
         heading: "Service Sharing & No Data Sale",
@@ -97,7 +159,7 @@ const POLICY_CONTENT: Record<
       },
       {
         heading: "Correction & Deletion Requests",
-        body: "You may contact worldexcellencecouncil@gmail.com with your Nomination ID and Transaction ID for correction or deletion requests, subject to legal, accounting, and transaction record obligations.",
+        body: "You may contact prestigeexcellenceforum@gmail.com with your Nomination ID and Transaction ID for correction or deletion requests, subject to legal, accounting, and transaction record obligations.",
       },
     ],
   },
@@ -119,7 +181,7 @@ const POLICY_CONTENT: Record<
       },
       {
         heading: "Refund & Replacement Support",
-        body: "For refund, duplicate charge, or replacement requests, write to worldexcellencecouncil@gmail.com with your Nomination ID and Transaction ID.",
+        body: "For refund, duplicate charge, or replacement requests, write to prestigeexcellenceforum@gmail.com with your Nomination ID and Transaction ID.",
       },
     ],
   },
@@ -194,23 +256,6 @@ function isKitAlreadyPaid(data: any): boolean {
     data.kitPaid === true ||
     amt >= 3499
   );
-}
-
-function submitToPayU(actionUrl: string, params: Record<string, string>) {
-  const form = document.createElement("form");
-  form.method = "POST";
-  form.action = actionUrl;
-
-  Object.entries(params).forEach(([key, value]) => {
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = key;
-    input.value = value ?? "";
-    form.appendChild(input);
-  });
-
-  document.body.appendChild(form);
-  form.submit();
 }
 
 function UdhyamBrandBadge({
@@ -298,7 +343,7 @@ export default function Home() {
   const [isLocating, setIsLocating] = useState(false);
 
   const [payState, setPayState] = useState<
-    "form1" | "redirecting" | "payu" | "form2" | "kit_payment" | "completed"
+    "form1" | "redirecting" | "form2" | "kit_payment" | "completed"
   >("form1");
   const [paymentStage, setPaymentStage] = useState<
     "nomination_499" | "kit_3499"
@@ -307,11 +352,8 @@ export default function Home() {
   const [kitPaymentTxnId, setKitPaymentTxnId] = useState("");
   const [formSubmittedCardVisible, setFormSubmittedCardVisible] =
     useState<boolean>(false);
-  const [payuTab, setPayuTab] = useState<
-    "upi" | "cards" | "wallets" | "netbanking"
-  >("upi");
   const [loading, setLoading] = useState(false);
-  const [payuData, setPayuData] = useState<any>(null);
+  const paymentVerificationInProgress = useRef(false);
 
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -813,6 +855,234 @@ export default function Home() {
     );
   };
 
+  const finishVerifiedRazorpayPayment = (
+    stage: RazorpayPaymentStage,
+    paymentId: string
+  ) => {
+    if (stage === "kit_3499") {
+      setKitCompleted(true);
+      setKitPaymentTxnId(paymentId);
+      setTimeout(() => {
+        setLoading(false);
+        setPayState("completed");
+        scrollToSection("nomination-card");
+      }, 500);
+      return;
+    }
+
+    setFormSubmittedCardVisible(false);
+    setTimeout(() => {
+      setLoading(false);
+      setPayState("form2");
+      scrollToSection("nomination-card");
+    }, 500);
+  };
+
+  const saveVerifiedRazorpayPayment = async (
+    stage: RazorpayPaymentStage,
+    nominationId: string,
+    paymentId: string,
+    orderId: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const customerDetails = {
+      ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
+      ...(formData.phone ? { contact: formData.phone.trim() } : {}),
+      ...(formData.email ? { email: formData.email.trim() } : {}),
+      paymentGateway: "razorpay",
+      razorpayOrderId: orderId,
+      razorpayPaymentId: paymentId,
+    };
+
+    if (stage === "kit_3499") {
+      await setDoc(
+        doc(db, "nominations", nominationId),
+        {
+          id: nominationId,
+          ...customerDetails,
+          status: "kit_paid",
+          paidAmount: 3998,
+          kitPaid: true,
+          kitAmount: 3499,
+          kitTxnId: paymentId,
+          kitPaidAt: nowIso,
+          activityLog: arrayUnion({
+            step: "Step 4",
+            title: "₹3,499 Award Kit Paid",
+            detail: `Razorpay Payment ID: ${paymentId}`,
+            timestamp: nowIso,
+            amount: 3499,
+            txnid: paymentId,
+          }),
+        },
+        { merge: true }
+      );
+      finishVerifiedRazorpayPayment(stage, paymentId);
+      return;
+    }
+
+    await setDoc(
+      doc(db, "nominations", nominationId),
+      {
+        id: nominationId,
+        ...customerDetails,
+        status: "499_paid",
+        paidAmount: 499,
+        txnid: paymentId,
+        paidAt: nowIso,
+        activityLog: arrayUnion({
+          step: "Step 2",
+          title: "₹499 Nomination Fee Paid",
+          detail: `Razorpay Payment ID: ${paymentId}`,
+          timestamp: nowIso,
+          amount: 499,
+          txnid: paymentId,
+        }),
+      },
+      { merge: true }
+    );
+    finishVerifiedRazorpayPayment(stage, paymentId);
+  };
+
+  const startRazorpayCheckout = async (
+    nominationId: string,
+    stage: RazorpayPaymentStage,
+    nominationWrite?: Promise<void>
+  ) => {
+    const [orderResponse] = await Promise.all([
+      fetch("/api/razorpay/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nominationId, stage }),
+      }),
+      loadRazorpayCheckout(),
+      nominationWrite ?? Promise.resolve(),
+    ]);
+    const orderData = (await orderResponse.json()) as {
+      error?: string;
+      keyId?: string;
+      orderId?: string;
+      amount?: number;
+      currency?: string;
+    };
+
+    if (
+      !orderResponse.ok ||
+      !orderData.keyId ||
+      !orderData.orderId ||
+      typeof orderData.amount !== "number" ||
+      !orderData.currency
+    ) {
+      throw new Error(
+        orderData.error || "Unable to create the Razorpay payment order."
+      );
+    }
+
+    const RazorpayCheckout = window.Razorpay;
+    if (!RazorpayCheckout) {
+      throw new Error("Razorpay Checkout is unavailable. Please try again.");
+    }
+
+    const formState = stage === "kit_3499" ? "kit_payment" : "form1";
+    paymentVerificationInProgress.current = false;
+    setPayState(formState);
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+
+    const checkout = new RazorpayCheckout({
+      key: orderData.keyId,
+      amount: orderData.amount,
+      currency: orderData.currency,
+      order_id: orderData.orderId,
+      name: "Udhyam Excellence",
+      description:
+        stage === "kit_3499"
+          ? "2027 Award Kit & Recognition Package"
+          : "2027 Award Nomination Fee",
+      prefill: {
+        name: formData.fullName.trim(),
+        email: formData.email.trim(),
+        contact: formData.phone.trim(),
+      },
+      notes: { nominationId, stage },
+      theme: { color: "#f59e0b" },
+      handler: (checkoutResult) => {
+        paymentVerificationInProgress.current = true;
+        void (async () => {
+          try {
+            const verificationResponse = await fetch("/api/razorpay/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ...checkoutResult,
+                nominationId,
+                stage,
+              }),
+            });
+            const verification = (await verificationResponse.json()) as {
+              error?: string;
+              verified?: boolean;
+              persisted?: boolean;
+              orderId?: string;
+              paymentId?: string;
+            };
+
+            if (
+              !verificationResponse.ok ||
+              verification.verified !== true ||
+              verification.orderId !== checkoutResult.razorpay_order_id ||
+              verification.paymentId !== checkoutResult.razorpay_payment_id
+            ) {
+              throw new Error(
+                verification.error || "Razorpay payment verification failed."
+              );
+            }
+
+            if (verification.persisted) {
+              finishVerifiedRazorpayPayment(stage, verification.paymentId);
+            } else {
+              await saveVerifiedRazorpayPayment(
+                stage,
+                nominationId,
+                verification.paymentId,
+                verification.orderId
+              );
+            }
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : "Please try again.";
+            alert(
+              `Payment ${checkoutResult.razorpay_payment_id} may have completed, but could not be confirmed here. Do not pay again yet; contact support with this Payment ID. ${message}`
+            );
+            paymentVerificationInProgress.current = false;
+            setLoading(false);
+            setPayState(formState);
+          }
+        })();
+      },
+      modal: {
+        ondismiss: () => {
+          if (!paymentVerificationInProgress.current) {
+            setLoading(false);
+            setPayState(formState);
+          }
+        },
+      },
+    });
+
+    checkout.on("payment.failed", (response) => {
+      paymentVerificationInProgress.current = false;
+      setLoading(false);
+      setPayState(formState);
+      alert(
+        response.error?.description ||
+          "Razorpay could not complete the payment. Please try again."
+      );
+    });
+    checkout.open();
+  };
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -825,7 +1095,7 @@ export default function Home() {
     try {
       const generatedId = await generateNextNominationId();
       setCustomerId(generatedId);
-      await setDoc(
+      const nominationWrite = setDoc(
         doc(db, "nominations", generatedId),
         {
           id: generatedId,
@@ -844,41 +1114,17 @@ export default function Home() {
         },
         { merge: true }
       );
-
-      const res = await fetch("/api/payu", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...formData,
-          customerId: generatedId,
-          nominationId: generatedId,
-          firstname: formData.fullName.trim(),
-          productinfo: "Udhyam Excellence Award 2027 Nomination",
-          amount: 499,
-          stage: "nomination_499",
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok || data.error || !data.actionUrl || !data.params) {
-        alert(
-          data.error ||
-            "Unable to load the payment gateway. Please try again."
-        );
-        setPayState("form1");
-        setLoading(false);
-        return;
-      }
-
-      setPayuData(data);
-      submitToPayU(data.actionUrl, data.params);
-    } catch (err) {
+      await startRazorpayCheckout(
+        generatedId,
+        "nomination_499",
+        nominationWrite
+      );
+    } catch (error) {
       const message =
-        err instanceof Error
-          ? err.message
+        error instanceof Error
+          ? error.message
           : "Please check your internet and try again.";
-      alert(`Unable to start nomination: ${message}`);
+      alert(`Unable to start nomination payment: ${message}`);
       setPayState("form1");
       setLoading(false);
     }
@@ -896,119 +1142,13 @@ export default function Home() {
 
     try {
       const activeId = await ensureActiveId();
-      const res = await fetch("/api/payu", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...formData,
-          customerId: activeId,
-          nominationId: activeId,
-          firstname: formData.fullName.trim(),
-          productinfo: "Udhyam Excellence Award 2027 Award Kit",
-          amount: 3499,
-          stage: "kit_3499",
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || data.error || !data.actionUrl || !data.params) {
-        alert(
-          data.error ||
-            "Unable to load the payment gateway. Please try again."
-        );
-        setLoading(false);
-        setPayState("kit_payment");
-        return;
-      }
-
-      setPayuData(data);
-      submitToPayU(data.actionUrl, data.params);
-    } catch (err) {
+      await startRazorpayCheckout(activeId, "kit_3499");
+    } catch (error) {
       const message =
-        err instanceof Error ? err.message : "Please try again.";
+        error instanceof Error ? error.message : "Please try again.";
       alert(`Unable to start Award Kit payment: ${message}`);
       setLoading(false);
       setPayState("kit_payment");
-    }
-  };
-
-  const handlePayuPaymentSuccess = async () => {
-    setLoading(true);
-    const nowIso = new Date().toISOString();
-
-    try {
-      const activeId = await ensureActiveId();
-      const generatedTxn =
-        payuData?.txnid ||
-        (paymentStage === "kit_3499"
-          ? `KIT_${activeId}_${Date.now().toString().slice(-6)}`
-          : `TXN_${activeId}_${Date.now().toString().slice(-6)}`);
-      if (paymentStage === "kit_3499") {
-        await setDoc(
-          doc(db, "nominations", activeId),
-          {
-            id: activeId,
-            ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
-            ...(formData.phone ? { contact: formData.phone.trim() } : {}),
-            ...(formData.email ? { email: formData.email.trim() } : {}),
-            status: "kit_paid",
-            paidAmount: 3998,
-            kitPaid: true,
-            kitAmount: 3499,
-            kitTxnId: generatedTxn,
-            kitPaidAt: nowIso,
-            activityLog: arrayUnion({
-              step: "Step 4",
-              title: "₹3,499 Award Kit Paid",
-              detail: `Kit Txn ID: ${generatedTxn} • Award Kit Confirmed`,
-              timestamp: nowIso,
-              amount: 3499,
-              txnid: generatedTxn,
-            }),
-          },
-          { merge: true }
-        );
-        setKitCompleted(true);
-        setKitPaymentTxnId(generatedTxn);
-        setTimeout(() => {
-          setLoading(false);
-          setPayState("completed");
-          scrollToSection("nomination-card");
-        }, 500);
-      } else {
-        await setDoc(
-          doc(db, "nominations", activeId),
-          {
-            id: activeId,
-            ...(formData.fullName ? { name: formData.fullName.trim() } : {}),
-            ...(formData.phone ? { contact: formData.phone.trim() } : {}),
-            ...(formData.email ? { email: formData.email.trim() } : {}),
-            status: "499_paid",
-            paidAmount: 499,
-            txnid: generatedTxn,
-            paidAt: nowIso,
-            activityLog: arrayUnion({
-              step: "Step 2",
-              title: "₹499 Nomination Fee Paid",
-              detail: `Txn ID: ${generatedTxn} • PayU Checkout Verified`,
-              timestamp: nowIso,
-              amount: 499,
-              txnid: generatedTxn,
-            }),
-          },
-          { merge: true }
-        );
-        setFormSubmittedCardVisible(false);
-        setTimeout(() => {
-          setLoading(false);
-          setPayState("form2");
-          scrollToSection("nomination-card");
-        }, 500);
-      }
-    } catch (err: any) {
-      alert("Payment status update error: " + err.message);
-      setLoading(false);
-      setPayState(paymentStage === "kit_3499" ? "completed" : "form2");
     }
   };
 
@@ -1120,8 +1260,6 @@ export default function Home() {
     setKitCompleted(false);
     setKitPaymentTxnId("");
     setFormSubmittedCardVisible(false);
-    setPayuData(null);
-    setPayuTab("upi");
     router.push("/");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -2084,7 +2222,7 @@ export default function Home() {
                 {payState === "form2"
                   ? "Your ₹499 nomination fee has been successfully received. Please complete your award category, business profile, trophy inscription, courier dispatch address, and declaration below."
                   : payState === "kit_payment"
-                  ? "Your nomination dossier has been saved. Proceed to Step 4 to complete the ₹3,499 Award Kit & Recognition Package payment via PayU."
+                  ? "Your nomination dossier has been saved. Proceed to Step 4 to complete the ₹3,499 Award Kit & Recognition Package payment via Razorpay."
                   : "Pay the ₹499 nomination fee with your basic contact details. Once payment is complete, submit your detailed business profile to proceed."}
               </p>
 
@@ -2103,7 +2241,7 @@ export default function Home() {
                 >
                   <div
                     className={`nomination-progress-fill h-full rounded-full ${
-                      loading || payState === "redirecting" || payState === "payu"
+                      loading || payState === "redirecting"
                         ? "is-loading"
                         : ""
                     }`}
@@ -2173,7 +2311,7 @@ export default function Home() {
                       ? "✓"
                       : "2"}
                   </span>
-                  <span>Pay ₹499 securely through PayU</span>
+                  <span>Pay ₹499 securely through Razorpay</span>
                 </div>
                 <div
                   className={`flex items-center gap-2 ${
@@ -2212,8 +2350,7 @@ export default function Home() {
             }`}
           >
             {(payState === "form1" ||
-              payState === "redirecting" ||
-              payState === "payu") && (
+              payState === "redirecting") && (
               <>
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 sm:pb-4 mb-3 sm:mb-6">
                   <div>
@@ -2307,12 +2444,12 @@ export default function Home() {
                   >
                     <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     {loading
-                      ? "Connecting to PayU..."
+                      ? "Connecting to Razorpay..."
                       : "Pay ₹499 & Submit Nomination →"}
                   </button>
 
                   <p className="text-[8.5px] sm:text-[10px] text-center text-slate-400 leading-tight">
-                    You will be redirected to PayU’s secure checkout. This is an
+                    Secure payment is completed through Razorpay Checkout. This is an
                     independent recognition initiative and is not affiliated with
                     any government department or scheme.
                   </p>
@@ -2325,7 +2462,7 @@ export default function Home() {
                 <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5 sm:pb-3 mb-3 bg-emerald-50/60 p-2.5 rounded-lg border">
                   <div>
                     <span className="text-[8.5px] sm:text-[9.5px] font-bold text-emerald-700 uppercase tracking-widest block">
-                      PAYU PAYMENT VERIFIED (₹499) • ID: {customerId}
+                      PAYMENT VERIFIED (₹499) • ID: {customerId}
                     </span>
                     <h4 className="text-sm sm:text-base font-bold text-slate-900">
                       Step 2: Eligibility Assessment, Profile &amp; Courier
@@ -2723,7 +2860,7 @@ export default function Home() {
                       disabled={loading}
                       className="shrink-0 rounded-lg bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 px-3 py-1.5 text-[10.5px] font-extrabold text-slate-950 shadow-xs transition hover:from-amber-200 hover:to-amber-400 active:scale-[0.99] sm:text-xs"
                     >
-                      {loading ? "Opening PayU..." : "Kit Checkout →"}
+                      {loading ? "Opening Razorpay..." : "Kit Checkout →"}
                     </button>
                   </div>
                 )}
@@ -2813,7 +2950,7 @@ export default function Home() {
                   >
                     <CreditCard className="h-4 w-4 shrink-0" />
                     <span>
-                      {loading ? "Opening PayU..." : "Pay ₹3,499 via PayU →"}
+                      {loading ? "Opening Razorpay..." : "Pay ₹3,499 via Razorpay →"}
                     </span>
                   </button>
                 </div>
@@ -2956,261 +3093,11 @@ export default function Home() {
         <div className="fixed inset-0 z-50 bg-[#071329] flex flex-col items-center justify-center text-center px-4 animate-fadeIn">
           <div className="w-14 h-14 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin mb-6" />
           <h3 className="text-xl sm:text-2xl font-serif font-bold text-white mb-2">
-            Redirecting to secure PayU checkout (₹{activeAmount})...
+            Preparing secure Razorpay checkout (₹{activeAmount})...
           </h3>
           <p className="text-xs sm:text-sm text-slate-400">
             Please do not close this window.
           </p>
-        </div>
-      )}
-
-      {payState === "payu" && (
-        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 text-slate-800 my-auto">
-            <div className="bg-[#f8fafc] border-b border-slate-200 px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between sticky top-0 z-10">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] sm:text-[11px] font-medium text-slate-500">
-                  pay securely with
-                </span>
-                <div className="flex items-center gap-0.5 font-black text-slate-900 text-xs sm:text-sm tracking-tighter">
-                  <span className="text-emerald-600 text-sm sm:text-base">
-                    pay
-                  </span>
-                  <span>U</span>
-                </div>
-              </div>
-              <button
-                onClick={() =>
-                  setPayState(
-                    paymentStage === "kit_3499" ? "kit_payment" : "form1"
-                  )
-                }
-                className="text-slate-400 hover:text-slate-700 text-xs px-2 py-0.5 rounded font-medium"
-              >
-                ✕ Cancel
-              </button>
-            </div>
-
-            <div className="bg-white px-3.5 py-2 sm:px-5 sm:py-2.5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-[11px] shrink-0">
-                  U
-                </div>
-                <div>
-                  <h4 className="text-[11px] sm:text-xs font-bold text-slate-900 leading-tight">
-                    UDHYAM EXCELLENCE AWARD 2027
-                  </h4>
-                  <span className="text-[9.5px] sm:text-[10.5px] text-slate-500">
-                    Order Summary{" "}
-                    <strong className="text-slate-900 font-bold">
-                      ₹{activeAmount}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-              <button className="text-[9.5px] sm:text-[10.5px] text-emerald-600 font-semibold hover:underline">
-                Breakup
-              </button>
-            </div>
-
-            <div className="bg-slate-50 border-b border-slate-200 p-1.5 flex gap-1 overflow-x-auto">
-              <button
-                onClick={() => setPayuTab("upi")}
-                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
-                  payuTab === "upi"
-                    ? "bg-white text-emerald-700 shadow-xs border border-slate-200"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <span>⚡</span>
-                <span>UPI</span>
-              </button>
-
-              <button
-                onClick={() => setPayuTab("cards")}
-                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
-                  payuTab === "cards"
-                    ? "bg-white text-emerald-700 shadow-xs border border-slate-200"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <span>💳</span>
-                <span>Cards</span>
-              </button>
-
-              <button
-                onClick={() => setPayuTab("wallets")}
-                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
-                  payuTab === "wallets"
-                    ? "bg-white text-emerald-700 shadow-xs border border-slate-200"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <span>👛</span>
-                <span>Wallets</span>
-              </button>
-
-              <button
-                onClick={() => setPayuTab("netbanking")}
-                className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors ${
-                  payuTab === "netbanking"
-                    ? "bg-white text-emerald-700 shadow-xs border border-slate-200"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <span>🏦</span>
-                <span>NetBanking</span>
-              </button>
-            </div>
-
-            <div className="p-3 sm:p-4">
-              {payuTab === "upi" && (
-                <div className="space-y-2.5">
-                  <div className="border border-slate-200 rounded-xl p-2.5 text-center bg-slate-50/60">
-                    <span className="text-[10.5px] font-bold text-slate-800 block mb-1.5">
-                      Scan with any UPI App
-                    </span>
-
-                    <div
-                      className="w-24 h-24 bg-white border border-slate-800 rounded-xl mx-auto flex items-center justify-center p-1.5 shadow-xs cursor-pointer active:scale-95 transition-transform"
-                      onClick={handlePayuPaymentSuccess}
-                    >
-                      <QrCode className="w-18 h-18 text-slate-900" />
-                    </div>
-
-                    <span className="text-[9px] text-slate-500 mt-1.5 block">
-                      Tap QR to simulate direct payment
-                    </span>
-
-                    <button
-                      onClick={handlePayuPaymentSuccess}
-                      disabled={loading}
-                      className="mt-2 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold py-2 rounded-lg shadow-sm active:scale-98 transition-all"
-                    >
-                      {loading
-                        ? "Updating Payment..."
-                        : `Proceed to Pay ₹${activeAmount} →`}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5 text-center text-[9.5px]">
-                    <div
-                      className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95"
-                      onClick={handlePayuPaymentSuccess}
-                    >
-                      <span className="font-bold text-slate-900 block">
-                        GPay
-                      </span>
-                    </div>
-                    <div
-                      className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95"
-                      onClick={handlePayuPaymentSuccess}
-                    >
-                      <span className="font-bold text-purple-700 block">
-                        PhonePe
-                      </span>
-                    </div>
-                    <div
-                      className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95"
-                      onClick={handlePayuPaymentSuccess}
-                    >
-                      <span className="font-bold text-sky-600 block">
-                        Paytm
-                      </span>
-                    </div>
-                    <div
-                      className="p-1.5 border border-slate-200 rounded-lg bg-white shadow-xs cursor-pointer active:scale-95"
-                      onClick={handlePayuPaymentSuccess}
-                    >
-                      <span className="font-bold text-amber-600 block">
-                        BHIM
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {payuTab === "cards" && (
-                <div className="space-y-2">
-                  <span className="text-[11px] font-bold text-slate-800 block">
-                    Card Details
-                  </span>
-                  <input
-                    type="text"
-                    placeholder="Card Number"
-                    className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-emerald-500"
-                    defaultValue="4532 •••• •••• 8910"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      placeholder="MM/YY"
-                      className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-emerald-500"
-                      defaultValue="08/29"
-                    />
-                    <input
-                      type="password"
-                      placeholder="CVV"
-                      className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-emerald-500"
-                      defaultValue="786"
-                    />
-                  </div>
-                  <button
-                    onClick={handlePayuPaymentSuccess}
-                    disabled={loading}
-                    className="w-full bg-[#059669] hover:bg-emerald-600 text-white font-bold py-2 rounded-lg text-[11px] mt-1 shadow-sm active:scale-98"
-                  >
-                    {loading
-                      ? "Updating Payment..."
-                      : `Pay ₹${activeAmount}`}
-                  </button>
-                </div>
-              )}
-
-              {payuTab === "wallets" && (
-                <div className="space-y-1.5 text-[11px]">
-                  <div
-                    className="p-2 border border-slate-200 rounded-lg flex items-center justify-between cursor-pointer active:scale-98"
-                    onClick={handlePayuPaymentSuccess}
-                  >
-                    <span>PhonePe Wallet</span>
-                    <span className="text-emerald-600 font-bold">Pay ›</span>
-                  </div>
-                  <div
-                    className="p-2 border border-slate-200 rounded-lg flex items-center justify-between cursor-pointer active:scale-98"
-                    onClick={handlePayuPaymentSuccess}
-                  >
-                    <span>Mobikwik Wallet</span>
-                    <span className="text-emerald-600 font-bold">Pay ›</span>
-                  </div>
-                </div>
-              )}
-
-              {payuTab === "netbanking" && (
-                <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
-                  {["HDFC", "ICICI", "SBI", "Axis", "Kotak", "Yes Bank"].map(
-                    (b, idx) => (
-                      <div
-                        key={idx}
-                        onClick={handlePayuPaymentSuccess}
-                        className="p-1.5 border border-slate-200 rounded-lg text-slate-700 hover:border-emerald-500 cursor-pointer flex items-center justify-between active:scale-98"
-                      >
-                        <span>{b}</span>
-                        <span className="text-emerald-600 font-bold">›</span>
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
-
-              <div className="border-t border-slate-100 pt-2 mt-2.5 text-[8.5px] text-slate-400 flex items-center justify-between">
-                <span>256-Bit SSL Protection</span>
-                <span className="font-semibold text-slate-600">
-                  Secured by payU
-                </span>
-              </div>
-            </div>
-          </div>
         </div>
       )}
 
@@ -3924,7 +3811,7 @@ export default function Home() {
                 </button>
               </li>
               <li className="pt-1 text-slate-300 font-mono text-[9.5px] sm:text-[11px]">
-                worldexcellencecouncil@gmail.com
+                prestigeexcellenceforum@gmail.com
               </li>
             </ul>
           </div>
@@ -4027,10 +3914,10 @@ export default function Home() {
             <div className="flex shrink-0 flex-col gap-2 border-t border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:justify-start">
                 <a
-                  href="mailto:worldexcellencecouncil@gmail.com"
+                  href="mailto:prestigeexcellenceforum@gmail.com"
                   className="break-all font-medium text-slate-800 hover:text-amber-700 sm:break-normal"
                 >
-                  worldexcellencecouncil@gmail.com
+                  prestigeexcellenceforum@gmail.com
                 </a>
                 <a
                   href="tel:07971900008"
@@ -4062,7 +3949,7 @@ export default function Home() {
           <span className="hidden sm:inline ml-2">Call Us: 07971900008</span>
         </a>
         <a
-          href="mailto:worldexcellencecouncil@gmail.com"
+          href="mailto:prestigeexcellenceforum@gmail.com"
           title="Email Support"
           className="flex items-center justify-center bg-[#1e293b] hover:bg-slate-800 text-amber-300 border border-slate-700 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-full shadow-2xl text-xs font-bold transition-all hover:scale-110 active:scale-95"
         >
